@@ -477,7 +477,7 @@ void metadataSection(const Metadata& meta, const Language& language, size_t char
 view::Cell parquetCell(const Element& element, const Value& v, const Language& language) {
     using K = Value::Kind;
     switch (v.kind) {
-    case K::boolean: return {v.integer ? L"true" : L"false", Typesetter::keyword};
+    case K::boolean: return {v.integer ? L"true" : L"false", Typesetter::number};
     case K::integer: return integerCell(element, v.integer);
     case K::real: return {realText(v.real, v.single), Typesetter::number, true};
     case K::bytes: return bytesCell(element, v, language);
