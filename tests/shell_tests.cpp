@@ -352,29 +352,35 @@ void takeover(HKEY classes, Status add, Status remove) {
     const auto journal = std::wstring(L"CLSID\\") + previewId + L"\\Takeover";
     const std::wstring md = std::wstring(L".md") + slot, html = std::wstring(L".html") + slot,
                        htmlfile = std::wstring(L"htmlfile") + slot, bat = std::wstring(L".bat") + slot,
-                       batfile = std::wstring(L"batfile") + slot;
+                       batfile = std::wstring(L"batfile") + slot, chm = std::wstring(L".chm") + slot,
+                       chmThumbnail = L".chm\\ShellEx\\{e357fccd-a995-4576-b01f-234630154e96}";
     const auto clean = [&] {
-        for (const auto key : {L".md", L".html", L"htmlfile", L".bat", L"batfile", L".markdown", L"Directory"})
+        for (const auto key : {L".md", L".html", L"htmlfile", L".bat", L"batfile", L".markdown", L".chm", L"Directory"})
             (void)RegDeleteTreeW(classes, key);
     };
     clean();
     auto cleanup = wil::scope_exit([&] { clean(); });
     // .md belongs to a rival; .html is shadowed by a rival at its ProgID; .bat only by Windows' generic text previewer.
+    // .chm has a rival preview AND a rival thumbnail: only the preview is taken over.
     seed(md, rival);
     seed(L".html", L"htmlfile");
     seed(htmlfile, rival);
     seed(L".bat", L"batfile");
     seed(batfile, genericText);
+    seed(chm, rival);
+    seed(chmThumbnail, later);
     THROW_IF_FAILED(add());
     THROW_IF_FAILED(add());   // installing again must not journal the handler that now is ours
     THROW_HR_IF(E_FAIL, value(md) != previewId || value(html) != previewId || value(htmlfile) != previewId);
     THROW_HR_IF(E_FAIL, value(bat) != previewId || value(batfile) != previewId);
+    THROW_HR_IF(E_FAIL, value(chm) != previewId || value(chmThumbnail) != later);
     THROW_HR_IF(E_FAIL, value(std::wstring(L".markdown") + slot) != previewId);
     THROW_HR_IF(E_FAIL, value(std::wstring(L"Directory") + slot) != folderId);
     THROW_HR_IF(E_FAIL, read(journal, L".md") != rival || read(journal, L"htmlfile") != rival ||
-                        read(journal, L"batfile") != genericText || !exists(journal));
+                        read(journal, L"batfile") != genericText || read(journal, L".chm") != rival || !exists(journal));
     THROW_IF_FAILED(remove());
     THROW_HR_IF(E_FAIL, value(md) != rival || value(htmlfile) != rival || value(batfile) != genericText);
+    THROW_HR_IF(E_FAIL, value(chm) != rival || value(chmThumbnail) != later);
     THROW_HR_IF(E_FAIL, exists(std::wstring(L".html\\ShellEx")));
     THROW_HR_IF(E_FAIL, !exists(L".html"));
     THROW_HR_IF(E_FAIL, exists(std::wstring(L".bat\\ShellEx")));

@@ -179,18 +179,21 @@ public:
         ".mht",".mhtml",".xml",".log",".ttf",".otf",".ttc",".fon"
     };
     // Native archives (the preview pane lists their folders and files), web pages (the preview pane renders them),
-    // plain text and INI files (the preview pane draws them like source code) and Remote Desktop connection files:
-    // thumbnails and icons stay Windows' (or the owning application's).
+    // plain text and INI files (the preview pane draws them like source code), Remote Desktop connection files, Excel
+    // workbooks (a grid), binary and program files (a hex dump with the PE or EOT header report), and compiled help
+    // books (their table of contents): thumbnails and icons stay Windows' (or the owning application's).
     static constexpr std::string_view kPreviewOnly[]{
         ".zip",".rar",".7z",".tar",".gz",".tgz",".bz2",".tbz2",".xz",".txz",".zst",".tzst",
-        ".cab",".iso",".lzh",".lha",".html",".htm",".txt",".ini",".rdp"
+        ".cab",".iso",".lzh",".lha",".html",".htm",".txt",".ini",".rdp",
+        ".xlsx",".xlsm",".xltx",".xltm",".dat",".bin",
+        ".exe",".dll",".sys",".ocx",".scr",".cpl",".efi",".drv",".eot",".eot_",".chm"
     };
     [[nodiscard]] static bool previewOnly(std::string_view extension);
     // Preview-pane handlers that are deliberately taken over from whatever Windows, Office or another product registers
     // for these extensions (the registration remembers what it replaced and unregistering puts it back). Any other
     // extension only gets a free slot, or one that holds Windows' generic text previewer.
     static constexpr std::string_view kPreviewTakeover[]{
-        ".md",".markdown",".html",".htm",".xlsx",".xlsm",".xltx",".xltm"
+        ".md",".markdown",".html",".htm",".xlsx",".xlsm",".xltx",".xltm",".chm"
     };
     [[nodiscard]] static bool takesOverPreview(std::string_view extension);
     // Extensions whose thumbnail is deliberately taken over from an existing system or third-party

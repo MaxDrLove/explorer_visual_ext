@@ -152,6 +152,8 @@ UINT iconColor(std::string_view handler, std::string_view extension) {
     if (handler == "DataFileHandler") return 0x00897b;
     if (handler == "StructuredDocHandler") return 0xc08a00;
     if (handler == "IconFileHandler") return 0x1e88e5;
+    if (handler == "SpreadsheetHandler") return 0x217346;   // Excel green
+    if (handler == "HelpFileHandler") return 0x0b6fb8;
     const std::string key = " " + std::string(extension) + " ";
     const auto among = [&](std::string_view list) { return list.contains(key); };
     if (among(" .json .jsonl .ndjson .jsonc .json5 .geojson .topojson .webmanifest .har .jsonld .ipynb .yaml .yml "
