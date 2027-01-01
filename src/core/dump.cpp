@@ -225,7 +225,7 @@ class DataDumpHandler final : public IFormatHandler {
             auto profile = profileOf(doc);
             if (!profile) return std::unexpected(profile.error());
             const Profile& p = **profile;
-            if (p.text.text()) {
+            if (p.text.text() && p.card) {
                 if (auto bitmap = codeText().render_thumbnail(adopted(p.card, doc), side)) return bitmap;
             } else if (auto bitmap = pictureCard(doc, p, side)) {
                 return std::move(*bitmap);
@@ -245,7 +245,7 @@ class DataDumpHandler final : public IFormatHandler {
             auto profile = profileOf(doc);
             if (!profile) return std::unexpected(profile.error());
             const Profile& p = **profile;
-            if (p.text.text()) {
+            if (p.text.text() && p.viewer) {
                 if (auto page = codeText().render_preview_page(adopted(p.viewer, doc), side, first)) return page;
             }
             return hexPage(doc, p, pageOf(doc, side), first);
@@ -256,7 +256,7 @@ class DataDumpHandler final : public IFormatHandler {
             auto profile = profileOf(doc);
             if (!profile) return std::unexpected(profile.error());
             const Profile& p = **profile;
-            if (p.text.text()) {
+            if (p.text.text() && p.viewer) {
                 if (auto inner = codeText().read_properties(adopted(p.viewer, doc))) {
                     Properties result = std::move(*inner);
                     auto viewerDetails = std::move(result.details);
