@@ -4,8 +4,10 @@
 #include <propkey.h>
 #include <shlwapi.h>
 #include <miniz.h>
+#include <algorithm>
 #include <bit>
 #include <filesystem>
+#include <functional>
 #include <format>
 #include <fstream>
 #include <iostream>
@@ -231,6 +233,98 @@ void lifetime(HMODULE dll) {
     stream.reset();
     THROW_HR_IF(E_FAIL, !DeleteFileW(file.c_str()));   // the stream denied deletion while it was open
 }
+// A folder is previewed from its shell item: the listing is drawn and scrolls like any other page, while a location
+// without a file system path and a configuration that switches folder previews off are both refused.
+void folders(HMODULE dll) {
+    const auto getClass = entry<GetClass>(dll, "DllGetClassObject");
+    const auto root = std::filesystem::temp_directory_path() / std::format("eve-folders-{}", GetCurrentProcessId());
+    const auto removeRoot = [&] {
+        std::error_code ignored;
+        std::filesystem::remove_all(root, ignored);
+    };
+    removeRoot();
+    auto cleanup = wil::scope_exit([&] { removeRoot(); });
+    const auto make = [&](const char* name, size_t count) {
+        const auto folder = root / name;
+        std::filesystem::create_directories(folder);
+        for (size_t i = 0; i < count; ++i) {
+            if (i % 6 == 0) std::filesystem::create_directory(folder / std::format("folder {:03}", i));
+            else std::ofstream(folder / std::format("file {:03}.txt", i)) << "x";
+        }
+        return folder;
+    };
+    const auto large = make("large", 150), tiny = make("tiny", 3), vacant = make("vacant", 0);
+
+    wil::com_ptr<IClassFactory> factory;
+    THROW_IF_FAILED(getClass(__uuidof(shell::FolderPreview), IID_PPV_ARGS(factory.put())));
+    const auto open = [&](const wchar_t* location) {
+        wil::com_ptr<IInitializeWithItem> provider;
+        THROW_IF_FAILED(factory->CreateInstance(nullptr, IID_PPV_ARGS(provider.put())));
+        wil::com_ptr<IShellItem> item;
+        THROW_IF_FAILED(SHCreateItemFromParsingName(location, nullptr, IID_PPV_ARGS(item.put())));
+        const auto hr = provider->Initialize(item.get(), STGM_READ);
+        if (FAILED(hr)) return std::pair{hr, wil::com_ptr<IPreviewHandler>{}};
+        THROW_HR_IF(E_FAIL, provider->Initialize(item.get(), STGM_READ) != HRESULT_FROM_WIN32(ERROR_ALREADY_INITIALIZED));
+        return std::pair{hr, provider.query<IPreviewHandler>()};
+    };
+    wil::com_ptr<IInitializeWithStream> notAFile;   // a folder handler reads no stream: Explorer must pick IInitializeWithItem
+    THROW_HR_IF(E_FAIL, factory->CreateInstance(nullptr, IID_PPV_ARGS(notAFile.put())) != E_NOINTERFACE);
+
+    wil::unique_hwnd parent(CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 400, 400, nullptr, nullptr, nullptr, nullptr));
+    THROW_LAST_ERROR_IF(!parent);
+    const RECT rect{0, 0, 400, 400};
+    HWND child{};
+    const auto show = [&](const std::filesystem::path& folder) {
+        auto [hr, preview] = open(folder.c_str());
+        THROW_IF_FAILED(hr);
+        THROW_IF_FAILED(preview->SetWindow(parent.get(), &rect));
+        THROW_IF_FAILED(preview->DoPreview());
+        THROW_IF_FAILED(preview.query<IOleWindow>()->GetWindow(&child));
+        THROW_HR_IF(E_FAIL, !IsChild(parent.get(), child));
+        return preview;
+    };
+    const auto key = [&](WPARAM code) { SendMessageW(child, WM_KEYDOWN, code, 0); return capture(child); };
+    const auto blank = [](const std::vector<BYTE>& pixels) {
+        return std::ranges::adjacent_find(pixels, std::not_equal_to<>{}) == pixels.end();
+    };
+
+    auto preview = show(large);
+    const auto top = capture(child);
+    THROW_HR_IF(E_FAIL, blank(top));
+    const auto bottom = key(VK_END);
+    THROW_HR_IF(E_FAIL, blank(bottom) || bottom == top || key(VK_HOME) != top);   // 150 entries do not fit in 400 px
+    THROW_IF_FAILED(preview->Unload());
+    THROW_HR_IF(E_FAIL, IsWindow(child) != FALSE);
+
+    preview = show(tiny);
+    const auto few = capture(child);
+    THROW_HR_IF(E_FAIL, blank(few) || few == top || key(VK_END) != few || key(VK_NEXT) != few);
+    THROW_IF_FAILED(preview->Unload());
+
+    preview = show(vacant);   // an empty folder is a page saying so, not a failure
+    THROW_HR_IF(E_FAIL, blank(capture(child)) || key(VK_END) != capture(child));
+    THROW_IF_FAILED(preview->Unload());
+
+    // This PC has no file system path.
+    THROW_HR_IF(E_FAIL, SUCCEEDED(open(L"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}").first));
+
+    // "folders": false in config.json turns the preview off; the host then shows its own "cannot be previewed" text.
+    const auto profile = root / "profile";
+    std::filesystem::create_directories(profile / "ExplorerVisualExt");
+    {
+        std::ofstream config(profile / "ExplorerVisualExt" / "config.json", std::ios::binary);
+        config << R"({"folders": false})";
+    }
+    wchar_t previous[MAX_PATH * 4]{};
+    const bool had = GetEnvironmentVariableW(L"LOCALAPPDATA", previous, ARRAYSIZE(previous)) != 0;
+    SetEnvironmentVariableW(L"LOCALAPPDATA", profile.c_str());
+    auto restore = wil::scope_exit([&] { SetEnvironmentVariableW(L"LOCALAPPDATA", had ? previous : nullptr); });
+    auto [hr, off] = open(large.c_str());
+    THROW_IF_FAILED(hr);
+    THROW_IF_FAILED(off->SetWindow(parent.get(), &rect));
+    THROW_HR_IF(E_FAIL, off->DoPreview() != E_ACCESSDENIED);
+    THROW_IF_FAILED(off->Unload());
+}
 // A takeover replaces another product's preview handler, and uninstalling puts back exactly what it replaced.
 void takeover(HKEY classes, Status add, Status remove) {
     constexpr auto slot = L"\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}";
@@ -445,6 +539,8 @@ int wmain(int argc, wchar_t** argv) try {
     scrolling(dll.get(), shortListing, false);
     lifetime(dll.get());
     std::cout << "Preview pane: keys, wheel, scroll bar, resize and stream release OK\n";
+    folders(dll.get());
+    std::cout << "Folder preview: shell item, listing, scrolling, empty folder and switch-off OK\n";
     registration(dll.get(), argv[3]);
     std::cout << "Private hive: registration, exclusions and removal OK\n";
     return 0;
