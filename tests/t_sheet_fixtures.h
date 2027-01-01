@@ -3,6 +3,7 @@
 #include "sheet_draw.h"
 #include "sheet_format.h"
 #include "sheet_layout.h"
+#include "sheet_paint.h"
 #include "sheet_reader.h"
 
 // In-memory .xlsx workbooks for the spreadsheet tests: a builder that writes the package parts, cell helpers and a few
@@ -29,6 +30,10 @@ template<class T> std::string describe(const T& value) {
 #define EQUAL(actual, expected) do { const auto& actual_ = (actual); const auto& expected_ = (expected); \
     if (!(actual_ == expected_)) throw std::runtime_error(std::format("{}:{}: {} == {} (was {}, expected {})", \
         __FILE__, __LINE__, #actual, #expected, sheettest::describe(actual_), sheettest::describe(expected_))); } while (false)
+// Same for "greater than".
+#define MORE(actual, limit) do { const auto& actual_ = (actual); const auto& limit_ = (limit); \
+    if (!(actual_ > limit_)) throw std::runtime_error(std::format("{}:{}: {} > {} (was {}, limit {})", \
+        __FILE__, __LINE__, #actual, #limit, sheettest::describe(actual_), sheettest::describe(limit_))); } while (false)
 namespace sheettest {
 
 // ---- cells -----------------------------------------------------------------------------------------------------
@@ -73,6 +78,7 @@ struct Page {
 struct Book {
     std::vector<Page> pages;
     std::string styles, sharedStrings, workbookPr, workbookTail, core, app, theme;
+    std::string packageRels;   // further relationships of the package itself (a thumbnail, ...)
     std::vector<std::pair<std::string, Buffer>> extra;   // any further parts (thumbnail, vbaProject.bin, ...)
     bool store = false;
 
@@ -86,8 +92,8 @@ struct Book {
             "</Types>");
         add("_rels/.rels", std::string(xmlHead) +
             "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
-            "<Relationship Id=\"rId1\" Type=\"" + std::string(relNs) + "/officeDocument\" Target=\"xl/workbook.xml\"/>"
-            "</Relationships>");
+            "<Relationship Id=\"rId1\" Type=\"" + std::string(relNs) + "/officeDocument\" Target=\"xl/workbook.xml\"/>" +
+            packageRels + "</Relationships>");
         std::string sheets, rels;
         for (size_t i = 0; i < pages.size(); ++i) {
             const Page& page = pages[i];
