@@ -230,19 +230,33 @@ void Painter::title(const Line& line, int y) {
 void Painter::header(uint32_t sheet, int y) {
     const Frame& frame = layout_.frames[sheet];
     const int h = m_.header;
-    const float top = F(y), bottom = F(y + h), width = F(layout_.width);
+    const float s = scale(), top = F(y), bottom = F(y + h), width = F(layout_.width);
     pen_.rect(0, top, width, bottom, pal_.panel);
     pen_.rect(0, bottom - 1, width, bottom, pal_.rule);
     pen_.rect(F(frame.gutter - 1), top, F(frame.gutter), bottom, pal_.rule);
-    const Face face = ui(11.5f);
+    const Face face = ui(11.5f), tiny = ui(10.5f);
+    // A faint chip at the right end counts the columns that are not on the page at all; the letters never run under it.
+    std::wstring chip;
+    float chipLeft = width;
+    if (frame.more > 0) {
+        chip = std::format(L"+{} {}", grouped(frame.more, doc_.language), say(frame.more == 1 ? L"column" : L"columns"));
+        if (const float left = width - pen_.measure(chip, tiny) - 18 * s; left > F(frame.gutter) + 48 * s) chipLeft = left;
+        else chip.clear();
+    }
     for (const ColumnBox& box : frame.columns) {
         const int x0 = frame.gutter + box.x, x1 = x0 + box.width;
         if (box.width == box.full) pen_.rect(F(x1 - 1), top, F(x1), bottom - 1, pal_.rule);
         if (2 * box.width < box.full) continue;   // the centre of the letter is off the page
+        const std::wstring name = columnName(box.number);
+        if (!chip.empty() && F(x0) + F(box.full) / 2 + pen_.measure(name, face) / 2 + 4 * s > chipLeft) continue;
         pen_.clip(F(x0), top, F(x1), bottom);
-        pen_.label(columnName(box.number), D2D1::RectF(F(x0), top, F(x0 + box.full), bottom - 1), face, pal_.muted,
-                   Align::center);
+        pen_.label(name, D2D1::RectF(F(x0), top, F(x0 + box.full), bottom - 1), face, pal_.muted, Align::center);
         pen_.unclip();
+    }
+    if (!chip.empty()) {
+        const float right = width - 6 * s;
+        pen_.rounded(chipLeft, top + 3 * s, right, bottom - 1 - 3 * s, 3 * s, mix(pal_.panel, pal_.rule, .35));
+        pen_.label(chip, D2D1::RectF(chipLeft, top, right, bottom - 1), tiny, pal_.muted, Align::center);
     }
 }
 
@@ -380,7 +394,9 @@ void Painter::text(const Sheet& sheet, const Cell& cell, const Extent& e) {
     if (value.empty()) return;
 
     const auto fill = fillOf(format);
-    const uint32_t wanted = shown.color ? *shown.color : font.color ? *font.color : pal_.text;
+    uint32_t wanted = shown.color ? *shown.color : font.color ? *font.color : pal_.text;
+    // Most files write "automatic" as black: on a dark page that is the page's own text colour.
+    if (!fill && !pal_.light && luminance(wanted) < .02) wanted = pal_.text;
     const uint32_t ink = readable(wanted, fill ? *fill : pal_.page);
     Face face;
     face.family = font.name;

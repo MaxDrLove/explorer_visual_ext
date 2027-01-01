@@ -1,4 +1,6 @@
 #include "t_sheet_fixtures.h"
+#include <filesystem>
+#include <fstream>
 #include <numeric>
 
 // The page layout on hand-built workbooks, then real pixels: the scrollable preview, the thumbnail card, the themes and
@@ -64,6 +66,17 @@ Document paneOf(const Book& book, UINT width = 760, UINT height = 900, UINT dpi 
     auto doc = openBook(book);
     doc.view = {width, height, dpi};
     return doc;
+}
+// A one-cell workbook whose text is written in `color` (a <color/> element of the font).
+Book inkOn(std::string_view color) {
+    Book book;
+    book.styles = std::string(xmlHead) + "<styleSheet " + std::string(mainNs) + ">"
+        "<fonts count=\"1\"><font><sz val=\"11\"/>" + std::string(color) + "<name val=\"Calibri\"/></font></fonts>"
+        "<fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills>"
+        "<borders count=\"1\"><border/></borders>"
+        "<cellXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellXfs></styleSheet>";
+    book.pages.push_back({"Ink", worksheet("A1", row(1, str("A1", "Automatic text")))});
+    return book;
 }
 }
 
@@ -286,6 +299,22 @@ EVE_TEST(sheet_preview_draws_fills_and_gridlines_as_the_file_says) {
     MORE(lines, none * 10);
 }
 
+EVE_TEST(sheet_header_counts_the_columns_that_do_not_fit) {
+    const auto doc = openBook(minimal());
+    const auto palette = sheet::paletteOf(true);
+    const UINT chip = sheet::mix(palette.panel, palette.rule, .35);
+    const auto cut = sheet::paintPage(doc, bookOf(gridOf(L"Wide", {1, 2}, 30)), 400, 200, 1.f, 0).bitmap;
+    const auto whole = sheet::paintPage(doc, bookOf(gridOf(L"Narrow", {1, 2}, 3)), 400, 200, 1.f, 0).bitmap;
+    const size_t with = countNear(cut, chip), without = countNear(whole, chip);
+    MORE(with, 600u);   // a rounded chip of about 80 x 16 pixels at the right end of the header
+    CHECK(without < 200);   // only a few anti-aliased pixels of text come near that colour
+
+    // With no room left next to the row numbers the chip is left out.
+    const auto squeezed = sheet::paintPage(doc, bookOf(gridOf(L"Wide", {1, 2}, 30)), 120, 200, 1.f, 0).bitmap;
+    validate(squeezed, 200);
+    CHECK(countNear(squeezed, chip) < 200);
+}
+
 EVE_TEST(sheet_preview_follows_the_theme) {
     const auto doc = openBook(budget());
     const auto light = take(doc.handler->render_preview(doc, 300));
@@ -296,6 +325,15 @@ EVE_TEST(sheet_preview_follows_the_theme) {
     validate(dark, 300);
     CHECK(luma(light) > 200 && luma(dark) < 70);
     CHECK(colors(dark) > 6);
+
+    // Black is how files write "automatic": on the dark page it is drawn in the page's own text colour, not in dim grey.
+    const auto drawn = [](std::string_view color) {
+        const auto pane = paneOf(inkOn(color), 400, 200);
+        return take(pane.handler->render_preview_page(pane, 512, 0)).bitmap;
+    };
+    CHECK(same(drawn("<color theme=\"1\"/>"), drawn("<color rgb=\"FFE6EDF3\"/>")));
+    CHECK(same(drawn("<color rgb=\"FF000000\"/>"), drawn("<color rgb=\"FFE6EDF3\"/>")));
+    CHECK(!same(drawn("<color theme=\"1\"/>"), drawn("<color rgb=\"FF808080\"/>")));
 }
 
 EVE_TEST(sheet_preview_of_a_sparse_million_row_sheet_collapses_the_gap) {
@@ -404,4 +442,32 @@ EVE_TEST(sheet_encrypted_workbook_is_announced_on_a_card) {
     const auto french = openFrench(".xlsx", encryptedWorkbook());
     CHECK(take(french.handler->read_properties(french)).comment == french.language.text(L"Password protected"));
     CHECK(!same(take(doc.handler->render_preview(doc, 300)), take(french.handler->render_preview(french, 300))));
+}
+
+// `EVE_SHEET_SAMPLES=<directory> visual_core_tests sheet_samples` writes the budget workbook and what the handler draws of
+// it, to look at. Without the variable the test does nothing.
+EVE_TEST(sheet_samples_are_written_on_request) {
+    wchar_t directory[MAX_PATH]{};
+    const DWORD length = GetEnvironmentVariableW(L"EVE_SHEET_SAMPLES", directory, ARRAYSIZE(directory));
+    if (!length || length >= ARRAYSIZE(directory)) return;
+    const std::filesystem::path base = directory;
+    {
+        const auto zip = budget().zip();
+        std::ofstream file(base / L"budget.xlsx", std::ios::binary);
+        file.write(reinterpret_cast<const char*>(zip.data()), static_cast<std::streamsize>(zip.size()));
+        CHECK(file.good());
+    }
+    const auto preview = [&](const wchar_t* name, bool french, UINT dpi) {
+        auto doc = openBook(budget(), french);
+        doc.view = {760, 900, dpi};
+        writePng(take(doc.handler->render_preview_page(doc, 512, 0)).bitmap, (base / name).c_str());
+    };
+    preview(L"budget-preview.png", false, 96);
+    preview(L"budget-preview-fr.png", true, 96);
+    preview(L"budget-preview-144dpi.png", false, 144);
+    const auto doc = openBook(budget());
+    writePng(take(doc.handler->render_thumbnail(doc, 256)), (base / L"budget-thumbnail.png").c_str());
+    setTheme(Theme::dark);
+    const auto restore = wil::scope_exit([] { setTheme(Theme::light); });
+    preview(L"budget-preview-dark.png", false, 96);
 }
