@@ -113,20 +113,21 @@ public:
         Scope scope(target_);
         if (style.opacity < 1.f) scope.layer(nullptr, std::clamp(style.opacity, 0.f, 1.f));
         const float radius = cornerRadius(box, style);
+        const D2D1_RECT_F edge = snapped(x, y, box.width, box.height);
         if (!box.hidden) {
-            paintBackground(box, style, x, y, radius);
-            paintBorders(box, style, x, y, radius);
+            paintBackground(box, style, edge, radius);
+            paintBorders(box, style, edge, radius);
         }
         if (box.kind == BoxKind::replaced) {
             if (!box.hidden) guarded([&] { paintReplaced(box, style, x, y, radius); });
             return;
         }
         if (box.kind == BoxKind::code) {
-            if (!box.hidden) guarded([&] { paintCode(box, style, x, y); });
+            if (!box.hidden) guarded([&] { paintCode(box, style, edge, x, y); });
             return;
         }
         if (box.marker && !box.hidden) guarded([&] { paintMarker(box, style, x, y); });
-        if (style.clip) clipToPadding(scope, box, x, y, radius);
+        if (style.clip) clipToPadding(scope, box, edge, radius);
         const float cx = x + box.contentLeft(), cy = y + box.contentTop();
         for (const auto& child : box.children) paint(*child, cx + child->x, cy + child->y);
     }
@@ -142,6 +143,13 @@ private:
 
     [[nodiscard]] ID2D1SolidColorBrush* brush(Argb color) { return brushes_.get(color); }
 
+    // The border box on whole device pixels: neighbouring boxes meet without seams and 1 px borders stay crisp.
+    [[nodiscard]] static D2D1_RECT_F snapped(float x, float y, float width, float height) noexcept {
+        D2D1_RECT_F rect{std::round(x), std::round(y), std::round(x + width), std::round(y + height)};
+        if (width > 0.f && rect.right <= rect.left) rect.right = rect.left + 1.f;
+        if (height > 0.f && rect.bottom <= rect.top) rect.bottom = rect.top + 1.f;
+        return rect;
+    }
     [[nodiscard]] float cornerRadius(const Box& box, const Style& style) const noexcept {
         if (style.radius <= 0) return 0.f;
         const float shortest = std::min(box.width, box.height);
@@ -155,23 +163,39 @@ private:
         else target_->FillRectangle(rect, brush(color));
     }
 
-    void paintBackground(const Box& box, const Style& style, float x, float y, float radius) {
+    void paintBackground(const Box& box, const Style& style, const D2D1_RECT_F& edge, float radius) {
         if (box.kind == BoxKind::replaced && alphaOf(style.background) == 0) return;
-        fillRect(D2D1::RectF(x, y, x + box.width, y + box.height), style.background, radius);
+        fillRect(edge, style.background, radius);
     }
 
-    [[nodiscard]] ID2D1StrokeStyle* stroke(LineStyle line) {
-        const size_t slot = line == LineStyle::dotted ? 1 : line == LineStyle::dashed ? 2 : 0;
+    // Round caps and joins, for glyph strokes.
+    [[nodiscard]] ID2D1StrokeStyle* rounded() {
+        if (!rounded_) {
+            D2D1_STROKE_STYLE_PROPERTIES properties = D2D1::StrokeStyleProperties();
+            properties.startCap = properties.endCap = properties.dashCap = D2D1_CAP_STYLE_ROUND;
+            properties.lineJoin = D2D1_LINE_JOIN_ROUND;
+            THROW_IF_FAILED(factory_->CreateStrokeStyle(properties, nullptr, 0, rounded_.put()));
+        }
+        return rounded_.get();
+    }
+
+    // Dotted lines of thin borders are square dots (crisp on the pixel grid); dashes follow the usual 3:2 / 2:1 rhythm.
+    [[nodiscard]] ID2D1StrokeStyle* stroke(LineStyle line, float width) {
+        const bool thin = width < 3.f * scale_;
+        const size_t slot = line == LineStyle::dotted ? (thin ? 0 : 1) : (thin ? 2 : 3);
         if (!strokes_[slot]) {
             D2D1_STROKE_STYLE_PROPERTIES properties = D2D1::StrokeStyleProperties();
-            if (slot == 0) {
+            if (line == LineStyle::dotted && !thin) {
                 properties.startCap = properties.endCap = properties.dashCap = D2D1_CAP_STYLE_ROUND;
-                properties.lineJoin = D2D1_LINE_JOIN_ROUND;
+                properties.dashStyle = D2D1_DASH_STYLE_DOT;
+                THROW_IF_FAILED(factory_->CreateStrokeStyle(properties, nullptr, 0, strokes_[slot].put()));
             } else {
-                properties.startCap = properties.endCap = properties.dashCap = slot == 1 ? D2D1_CAP_STYLE_ROUND : D2D1_CAP_STYLE_FLAT;
-                properties.dashStyle = slot == 1 ? D2D1_DASH_STYLE_DOT : D2D1_DASH_STYLE_DASH;
+                static constexpr float kSquare[] = {1.f, 1.f}, kThin[] = {3.f, 2.f}, kThick[] = {2.f, 1.f};
+                const float* dashes = line == LineStyle::dotted ? kSquare : thin ? kThin : kThick;
+                properties.startCap = properties.endCap = properties.dashCap = D2D1_CAP_STYLE_FLAT;
+                properties.dashStyle = D2D1_DASH_STYLE_CUSTOM;
+                THROW_IF_FAILED(factory_->CreateStrokeStyle(properties, dashes, 2, strokes_[slot].put()));
             }
-            THROW_IF_FAILED(factory_->CreateStrokeStyle(properties, nullptr, 0, strokes_[slot].put()));
         }
         return strokes_[slot].get();
     }
@@ -196,10 +220,10 @@ private:
         }
         const D2D1_POINT_2F from = horizontal ? D2D1::Point2F(rect.left, (rect.top + rect.bottom) * .5f) : D2D1::Point2F((rect.left + rect.right) * .5f, rect.top);
         const D2D1_POINT_2F to = horizontal ? D2D1::Point2F(rect.right, from.y) : D2D1::Point2F(from.x, rect.bottom);
-        target_->DrawLine(from, to, brush(color), width, stroke(line));
+        target_->DrawLine(from, to, brush(color), width, stroke(line, width));
     }
 
-    void paintBorders(const Box& box, const Style& style, float x, float y, float radius) {
+    void paintBorders(const Box& box, const Style& style, const D2D1_RECT_F& edge, float radius) {
         const float* w = box.border;
         if (w[0] <= 0 && w[1] <= 0 && w[2] <= 0 && w[3] <= 0) return;
         Argb color[4];
@@ -209,22 +233,21 @@ private:
                              color[0] == color[1] && color[1] == color[2] && color[2] == color[3];
         if (uniform && radius > .5f && style.borderStyle[0] == LineStyle::solid) {
             const float half = w[0] * .5f, inner = std::max(0.f, radius - half);
-            target_->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x + half, y + half, x + box.width - half, y + box.height - half), inner, inner),
+            target_->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(edge.left + half, edge.top + half, edge.right - half, edge.bottom - half), inner, inner),
                                           brush(color[0]), w[0]);
             return;
         }
-        const float right = x + box.width, bottom = y + box.height;
         const D2D1_RECT_F sides[4] = {
-            D2D1::RectF(x, y, right, y + w[0]),
-            D2D1::RectF(right - w[1], y + w[0], right, bottom - w[2]),
-            D2D1::RectF(x, bottom - w[2], right, bottom),
-            D2D1::RectF(x, y + w[0], x + w[3], bottom - w[2]),
+            D2D1::RectF(edge.left, edge.top, edge.right, edge.top + w[0]),
+            D2D1::RectF(edge.right - w[1], edge.top + w[0], edge.right, edge.bottom - w[2]),
+            D2D1::RectF(edge.left, edge.bottom - w[2], edge.right, edge.bottom),
+            D2D1::RectF(edge.left, edge.top + w[0], edge.left + w[3], edge.bottom - w[2]),
         };
         for (int side = 0; side < 4; ++side) paintSide(side, style.borderStyle[side], color[side], sides[side], w[side]);
     }
 
-    void clipToPadding(Scope& scope, const Box& box, float x, float y, float radius) {
-        const D2D1_RECT_F area = D2D1::RectF(x + box.border[3], y + box.border[0], x + box.width - box.border[1], y + box.height - box.border[2]);
+    void clipToPadding(Scope& scope, const Box& box, const D2D1_RECT_F& edge, float radius) {
+        const D2D1_RECT_F area = D2D1::RectF(edge.left + box.border[3], edge.top + box.border[0], edge.right - box.border[1], edge.bottom - box.border[2]);
         if (radius > .5f) {
             wil::com_ptr<ID2D1RoundedRectangleGeometry> mask;
             const float inner = std::max(0.f, radius - std::max({box.border[0], box.border[1], box.border[2], box.border[3]}));
@@ -385,7 +408,7 @@ private:
         if (checked) {
             const auto tick = path({D2D1::Point2F(x + size * .24f, y + size * .53f), D2D1::Point2F(x + size * .43f, y + size * .72f),
                                     D2D1::Point2F(x + size * .77f, y + size * .30f)}, false);
-            target_->DrawGeometry(tick.get(), brush(0xFFFFFFFF), std::max(1.5f * scale_, size * .14f), stroke(LineStyle::none));
+            target_->DrawGeometry(tick.get(), brush(0xFFFFFFFF), std::max(1.5f * scale_, size * .14f), rounded());
         }
     }
 
@@ -393,7 +416,7 @@ private:
         const float u = size / 16.f;
         const float line = std::max(1.f, 1.3f * u);
         ID2D1SolidColorBrush* ink = brush(color);
-        ID2D1StrokeStyle* joined = stroke(LineStyle::none);
+        ID2D1StrokeStyle* joined = rounded();
         const auto P = [&](float px, float py) { return D2D1::Point2F(left + px * u, top + py * u); };
         const auto frame = [&](float l, float t, float r, float b, float radius) {
             const float half = line * .5f;
@@ -438,8 +461,9 @@ private:
     // ------------------------------------------------------------------------------------------ replaced elements
     void paintReplaced(const Box& box, const Style& style, float x, float y, float radius) {
         const ReplacedInfo& info = *box.replaced;
-        const D2D1_RECT_F area = D2D1::RectF(x + box.contentLeft(), y + box.contentTop(), x + box.width - box.border[1] - box.padding[1],
-                                             y + box.height - box.border[2] - box.padding[2]);
+        // Snapped like the box edges: a bitmap drawn at a fractional position would be resampled and look soft.
+        const D2D1_RECT_F area = snapped(x + box.contentLeft(), y + box.contentTop(), box.width - box.contentLeft() - box.border[1] - box.padding[1],
+                                         box.height - box.contentTop() - box.border[2] - box.padding[2]);
         const float width = area.right - area.left, height = area.bottom - area.top;
         if (width <= .5f || height <= .5f) return;
         switch (info.kind) {
@@ -519,7 +543,7 @@ private:
     }
 
     // ------------------------------------------------------------------------------------------ code
-    void paintCode(const Box& box, const Style& style, float x, float y) {
+    void paintCode(const Box& box, const Style& style, const D2D1_RECT_F& edge, float x, float y) {
         const CodeInfo& code = *box.code;
         const size_t lines = code.starts.size();
         const float lineHeight = code.lineHeight, left = x + box.contentLeft(), topY = y + box.contentTop();
@@ -531,7 +555,7 @@ private:
         if (first >= last) return;
 
         Scope scope(target_);
-        scope.clip(D2D1::RectF(x + box.border[3], y + box.border[0], x + box.width - box.border[1], y + box.height - box.border[2]));
+        scope.clip(D2D1::RectF(edge.left + box.border[3], edge.top + box.border[0], edge.right - box.border[1], edge.bottom - box.border[2]));
         const Argb backdrop = alphaOf(style.background) >= 0x80 ? style.background : page_.canvas;
         const Palette& palette = luminance(backdrop) < .5f ? kDarkCode : kLightCode;
         const bool highlight = !code.extension.empty() && syntax::highlighted(code.extension);
@@ -615,7 +639,8 @@ private:
     ID2D1RenderTarget* target_;
     text::Brushes brushes_;
     wil::com_ptr<ID2D1Factory> factory_;
-    wil::com_ptr<ID2D1StrokeStyle> strokes_[3];
+    wil::com_ptr<ID2D1StrokeStyle> strokes_[4];
+    wil::com_ptr<ID2D1StrokeStyle> rounded_;
     std::map<std::tuple<const Image*, UINT, UINT>, wil::com_ptr<ID2D1Bitmap>> bitmaps_;
     float top_, bottom_, scale_;
 };

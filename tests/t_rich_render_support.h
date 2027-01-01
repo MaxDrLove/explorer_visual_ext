@@ -129,27 +129,28 @@ template<class Match>
     return scan(image, region, [&](uint32_t value) { return !within(value, background, tolerance); });
 }
 
-// Rows (or columns) in which a single run of colour `rgb` is at least `minRun` pixels long: the lines a border draws.
-[[nodiscard]] inline std::vector<int> lineRows(const eve::Bitmap& image, uint32_t rgb, UINT minRun, Region region = {}) {
+// Rows (or columns) in which a single run of colour `rgb` (within `tolerance` per channel) is at least `minRun` pixels
+// long: the lines a border or a text decoration draws.
+[[nodiscard]] inline std::vector<int> lineRows(const eve::Bitmap& image, uint32_t rgb, UINT minRun, Region region = {}, int tolerance = 0) {
     std::vector<int> rows;
     const UINT right = std::min(region.right, image.width), bottom = std::min(region.bottom, image.height);
     for (UINT y = region.top; y < bottom; ++y) {
         UINT run = 0, best = 0;
         for (UINT x = region.left; x < right; ++x) {
-            run = rgbAt(image, x, y) == rgb ? run + 1 : 0;
+            run = within(rgbAt(image, x, y), rgb, tolerance) ? run + 1 : 0;
             best = std::max(best, run);
         }
         if (best >= minRun) rows.push_back(int(y));
     }
     return rows;
 }
-[[nodiscard]] inline std::vector<int> lineColumns(const eve::Bitmap& image, uint32_t rgb, UINT minRun, Region region = {}) {
+[[nodiscard]] inline std::vector<int> lineColumns(const eve::Bitmap& image, uint32_t rgb, UINT minRun, Region region = {}, int tolerance = 0) {
     std::vector<int> columns;
     const UINT right = std::min(region.right, image.width), bottom = std::min(region.bottom, image.height);
     for (UINT x = region.left; x < right; ++x) {
         UINT run = 0, best = 0;
         for (UINT y = region.top; y < bottom; ++y) {
-            run = rgbAt(image, x, y) == rgb ? run + 1 : 0;
+            run = within(rgbAt(image, x, y), rgb, tolerance) ? run + 1 : 0;
             best = std::max(best, run);
         }
         if (best >= minRun) columns.push_back(int(x));

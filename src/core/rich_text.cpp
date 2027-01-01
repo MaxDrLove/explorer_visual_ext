@@ -136,8 +136,6 @@ wil::com_ptr<IDWriteTextLayout> createLayout(const Ifc& ifc, float width, bool m
         if (run.size != ifc.size) THROW_IF_FAILED(layout->SetFontSize(clampSize(run.size), range));
         if (run.weight != ifc.weight) THROW_IF_FAILED(layout->SetFontWeight(toWeight(run.weight), range));
         if (run.italic != ifc.italic) THROW_IF_FAILED(layout->SetFontStyle(toStyle(run.italic), range));
-        if (run.underline) THROW_IF_FAILED(layout->SetUnderline(TRUE, range));
-        if (run.strike) THROW_IF_FAILED(layout->SetStrikethrough(TRUE, range));
         if (run.spacing != 0.f && layout1) THROW_IF_FAILED(layout1->SetCharacterSpacing(0.f, run.spacing, 0.f, range));
     }
     for (const Object& object : ifc.objects) {
@@ -189,17 +187,51 @@ D2D1_COLOR_F toColor(Argb color) noexcept {
                         static_cast<float>(color & 0xFF) / 255.f, static_cast<float>(color >> 24) / 255.f);
 }
 
-void drawDecorations(Brushes& brushes, const Ifc& ifc, IDWriteTextLayout* layout, float ox, float oy) {
-    if (ifc.decorations.empty()) return;
-    DWRITE_TEXT_METRICS metrics{};
-    if (FAILED(layout->GetMetrics(&metrics)) || metrics.lineCount == 0) return;
-    std::vector<DWRITE_LINE_METRICS> lines(metrics.lineCount);
-    UINT32 lineCount = 0;
-    if (FAILED(layout->GetLineMetrics(lines.data(), metrics.lineCount, &lineCount))) return;
-    lines.resize(lineCount);
-    std::vector<float> tops(lineCount);
-    float top = 0;
-    for (size_t i = 0; i < lines.size(); ++i) { tops[i] = top; top += lines[i].height; }
+// Where the lines of a laid-out paragraph start (y) and their metrics.
+struct LineTable {
+    std::vector<DWRITE_LINE_METRICS> lines;
+    std::vector<float> tops;
+    [[nodiscard]] bool load(IDWriteTextLayout* layout) {
+        DWRITE_TEXT_METRICS metrics{};
+        if (FAILED(layout->GetMetrics(&metrics)) || metrics.lineCount == 0) return false;
+        lines.resize(metrics.lineCount);
+        UINT32 lineCount = 0;
+        if (FAILED(layout->GetLineMetrics(lines.data(), metrics.lineCount, &lineCount))) return false;
+        lines.resize(lineCount);
+        tops.assign(lineCount, 0.f);
+        float top = 0;
+        for (size_t i = 0; i < lines.size(); ++i) {
+            tops[i] = top;
+            top += lines[i].height;
+        }
+        return !lines.empty();
+    }
+};
+
+struct Span {
+    float left, right;
+    size_t line;
+};
+
+// One span per line for text[start, start + length): DirectWrite reports padding spacers and text runs of a line as
+// separate rects.
+std::vector<Span> lineSpans(IDWriteTextLayout* layout, const LineTable& table, uint32_t start, uint32_t length) {
+    std::vector<Span> spans;
+    for (const auto& rect : rangeRects(layout, start, length)) {
+        if (rect.width <= 0) continue;
+        const auto line = static_cast<size_t>(std::max<std::ptrdiff_t>(0, std::upper_bound(table.tops.begin(), table.tops.end(), rect.top + 0.5f) - table.tops.begin() - 1));
+        const float right = rect.left + rect.width;
+        if (!spans.empty() && spans.back().line == line && rect.left <= spans.back().right + 0.5f && right >= spans.back().left - 0.5f) {
+            spans.back().left = std::min(spans.back().left, rect.left);
+            spans.back().right = std::max(spans.back().right, right);
+        } else {
+            spans.push_back({rect.left, right, line});
+        }
+    }
+    return spans;
+}
+
+void drawDecorations(Brushes& brushes, const Ifc& ifc, const LineTable& table, IDWriteTextLayout* layout, float ox, float oy) {
     auto* target = brushes.target();
     for (const Decoration& d : ifc.decorations) {
         const bool hasBackground = (d.background >> 24) != 0;
@@ -211,25 +243,8 @@ void drawDecorations(Brushes& brushes, const Ifc& ifc, IDWriteTextLayout* layout
             const Run& r = *(run - 1);
             font = fontMetrics(r.family, r.size, r.weight, r.italic);
         }
-        // One span per line: DirectWrite reports padding spacers and text runs of a line as separate rects.
-        struct Span {
-            float left, right;
-            size_t line;
-        };
-        std::vector<Span> spans;
-        for (const auto& rect : rangeRects(layout, d.start, d.length)) {
-            if (rect.width <= 0) continue;
-            const auto line = static_cast<size_t>(std::max<std::ptrdiff_t>(0, std::upper_bound(tops.begin(), tops.end(), rect.top + 0.5f) - tops.begin() - 1));
-            const float right = rect.left + rect.width;
-            if (!spans.empty() && spans.back().line == line && rect.left <= spans.back().right + 0.5f && right >= spans.back().left - 0.5f) {
-                spans.back().left = std::min(spans.back().left, rect.left);
-                spans.back().right = std::max(spans.back().right, right);
-            } else {
-                spans.push_back({rect.left, right, line});
-            }
-        }
-        for (const Span& span : spans) {
-            const float baseline = tops[span.line] + lines[span.line].baseline;
+        for (const Span& span : lineSpans(layout, table, d.start, d.length)) {
+            const float baseline = table.tops[span.line] + table.lines[span.line].baseline;
             const D2D1_RECT_F area{ox + span.left, oy + baseline - font.ascent - d.top, ox + span.right, oy + baseline + font.descent + d.bottom};
             const float radius = std::min(d.radius, std::min(area.right - area.left, area.bottom - area.top) * .5f);
             const auto rounded = D2D1::RoundedRect(area, radius, radius);
@@ -243,6 +258,26 @@ void drawDecorations(Brushes& brushes, const Ifc& ifc, IDWriteTextLayout* layout
         }
     }
 }
+
+// Underlines and strike-throughs sit on whole device pixels and are at least one pixel thick, so they stay crisp.
+void drawLines(Brushes& brushes, const Ifc& ifc, const LineTable& table, IDWriteTextLayout* layout, float ox, float oy) {
+    auto* target = brushes.target();
+    const auto length = static_cast<uint32_t>(ifc.text.size());
+    for (const Run& run : ifc.runs) {
+        if ((!run.underline && !run.strike) || run.start >= length || run.length == 0) continue;
+        const Font font = fontMetrics(run.family, run.size, run.weight, run.italic);
+        for (const Span& span : lineSpans(layout, table, run.start, std::min(run.length, length - run.start))) {
+            const float baseline = oy + table.tops[span.line] + table.lines[span.line].baseline;
+            const float left = std::round(ox + span.left), right = std::max(left + 1.f, std::round(ox + span.right));
+            const auto stripe = [&](float top, float thickness) {
+                const float y = std::round(top);
+                target->FillRectangle(D2D1::RectF(left, y, right, y + std::max(1.f, std::round(thickness))), brushes.get(run.color));
+            };
+            if (run.underline) stripe(std::max(baseline + font.underlineTop, std::floor(baseline) + 1.f), font.underlineThickness);
+            if (run.strike) stripe(baseline - font.strikeTop, font.strikeThickness);
+        }
+    }
+}
 }  // namespace
 
 const std::wstring& resolvedFamily(const std::wstring* list) {
@@ -252,6 +287,33 @@ const std::wstring& resolvedFamily(const std::wstring* list) {
     if (const auto it = cache.find(list); it != cache.end()) return it->second;
     return cache.emplace(list, list ? pickFamily(*list) : std::wstring(L"Segoe UI")).first->second;
 }
+
+namespace {
+// Underline and strike-through geometry of a 100 px font, from its own metrics (sane defaults when they are unusable).
+void readDecorations(const std::wstring& name, uint16_t weight, bool italic, Font& unit) {
+    unit.underlineTop = 9.f;
+    unit.underlineThickness = 5.f;
+    unit.strikeTop = 29.f;
+    unit.strikeThickness = 5.f;
+    UINT32 index{};
+    BOOL exists = FALSE;
+    if (FAILED(systemFonts()->FindFamilyName(name.c_str(), &index, &exists)) || !exists) return;
+    wil::com_ptr<IDWriteFontFamily> family;
+    wil::com_ptr<IDWriteFont> font;
+    if (FAILED(systemFonts()->GetFontFamily(index, family.put())) ||
+        FAILED(family->GetFirstMatchingFont(toWeight(weight), DWRITE_FONT_STRETCH_NORMAL, toStyle(italic), font.put())))
+        return;
+    DWRITE_FONT_METRICS metrics{};
+    font->GetMetrics(&metrics);
+    if (metrics.designUnitsPerEm == 0) return;
+    const float scale = 100.f / static_cast<float>(metrics.designUnitsPerEm);
+    const auto sane = [](float value, float low, float high, float fallback) { return value >= low && value <= high ? value : fallback; };
+    unit.underlineTop = sane(-static_cast<float>(metrics.underlinePosition) * scale, 2.f, 25.f, unit.underlineTop);
+    unit.underlineThickness = sane(static_cast<float>(metrics.underlineThickness) * scale, 2.f, 12.f, unit.underlineThickness);
+    unit.strikeTop = sane(static_cast<float>(metrics.strikethroughPosition) * scale, 10.f, 60.f, unit.strikeTop);
+    unit.strikeThickness = sane(static_cast<float>(metrics.strikethroughThickness) * scale, 2.f, 12.f, unit.strikeThickness);
+}
+}  // namespace
 
 Font fontMetrics(const std::wstring* family, float size, uint16_t weight, bool italic) {
     static std::mutex lock;
@@ -273,12 +335,21 @@ Font fontMetrics(const std::wstring* family, float size, uint16_t weight, bool i
             DWRITE_LINE_METRICS line{};
             UINT32 count = 0;
             THROW_IF_FAILED(layout->GetLineMetrics(&line, 1, &count));
-            unit = {line.baseline, line.height - line.baseline};
+            unit.ascent = line.baseline;
+            unit.descent = line.height - line.baseline;
+            readDecorations(name, weight, italic, unit);
             cache.emplace(key, unit);
         }
     }
     const float factor = size / 100.f;
-    return {unit.ascent * factor, unit.descent * factor};
+    Font scaled;
+    scaled.ascent = unit.ascent * factor;
+    scaled.descent = unit.descent * factor;
+    scaled.underlineTop = unit.underlineTop * factor;
+    scaled.underlineThickness = unit.underlineThickness * factor;
+    scaled.strikeTop = unit.strikeTop * factor;
+    scaled.strikeThickness = unit.strikeThickness * factor;
+    return scaled;
 }
 
 Shaped shape(const Ifc& ifc, float width) {
@@ -332,7 +403,14 @@ ID2D1SolidColorBrush* Brushes::get(Argb color) {
 std::vector<D2D1_RECT_F> draw(Brushes& brushes, const Ifc& ifc, IDWriteTextLayout* layout, float x, float y) {
     std::vector<D2D1_RECT_F> objects;
     if (!layout) return objects;
-    drawDecorations(brushes, ifc, layout, x, y);
+    const bool lined = std::any_of(ifc.runs.begin(), ifc.runs.end(), [](const Run& run) { return run.underline || run.strike; });
+    if (lined || !ifc.decorations.empty()) {
+        LineTable table;
+        if (table.load(layout)) {
+            drawDecorations(brushes, ifc, table, layout, x, y);
+            drawLines(brushes, ifc, table, layout, x, y);
+        }
+    }
     const auto length = static_cast<uint32_t>(ifc.text.size());
     for (const Run& run : ifc.runs) {
         if (run.start >= length || run.length == 0) continue;

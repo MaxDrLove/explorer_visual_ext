@@ -13,6 +13,9 @@
 namespace eve::rich::text {
 struct Font {
     float ascent{}, descent{};
+    // Text decorations, in px: the underline's top lies `underlineTop` below the baseline, the strike-through's top
+    // `strikeTop` above it.
+    float underlineTop{}, underlineThickness{}, strikeTop{}, strikeThickness{};
     [[nodiscard]] float height() const noexcept { return ascent + descent; }
 };
 // Natural line metrics of a font, in px at `size`; `family` is an interned CSS font-family list.

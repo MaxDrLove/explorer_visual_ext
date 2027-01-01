@@ -28,8 +28,8 @@ Grid analyse(Ctx& ctx, Box& table) {
     const Style& style = styleOf(table);
     grid.rows = table.cell.row;
     grid.cols = table.cell.col;
-    grid.spacingX = style.collapse ? 0.f : style.spacingX * ctx.scale;
-    grid.spacingY = style.collapse ? 0.f : style.spacingY * ctx.scale;
+    grid.spacingX = style.collapse ? 0.f : std::round(style.spacingX * ctx.scale);
+    grid.spacingY = style.collapse ? 0.f : std::round(style.spacingY * ctx.scale);
     grid.min.assign(grid.cols, 0.f);
     grid.max.assign(grid.cols, 0.f);
     grid.pct.assign(grid.cols, 0.f);
@@ -180,7 +180,14 @@ void layoutTable(Ctx& ctx, Box& table, float containing, float forced, bool cent
     table.width = resolveWidth(ctx, table, containing, natural, -1.f, centre);
     table.shift = 0;
     const float inner = std::max(0.f, table.width - edges);
-    const auto widths = columnWidths(grid, inner - spacingTotal(grid));
+    auto widths = columnWidths(grid, inner - spacingTotal(grid));
+    // Whole-pixel columns keep every cell edge crisp: the boundaries, not the widths, are rounded, so nothing drifts.
+    for (float boundary = 0, rounded = 0; auto& w : widths) {
+        boundary += w;
+        const float edge = std::round(boundary);
+        w = edge - rounded;
+        rounded = edge;
+    }
 
     std::vector<float> columnX(grid.cols, 0.f);
     float x = grid.spacingX;
@@ -217,6 +224,8 @@ void layoutTable(Ctx& ctx, Box& table, float containing, float forced, bool cent
             for (uint32_t r = cell.cell.row; r < cell.cell.row + rows; ++r) rowHeight[r] += add;
         }
     }
+
+    for (auto& h : rowHeight) h = std::max(0.f, std::ceil(h - .02f));   // whole-pixel rows, like the columns
 
     float captionTop = 0, captionBottom = 0;
     for (Box* caption : grid.captions) {
