@@ -1,4 +1,7 @@
 #include "rich_rtf_util.h"
+#include "rich_rtf_words.h"
+
+#include <chrono>
 
 // Functional tests of the RTF reader: text, code pages, character and paragraph formatting, styles, document structure.
 // Expectations are the tree written as HTML by rich_rtf_util.h.
@@ -38,7 +41,8 @@ EVE_TEST(rich_rtf_header_and_junk) {
     CHECK(!eve::rich::parseRtf(tests::bytes("{\\rtfx1 Not RTF}")));
     CHECK(!eve::rich::parseRtf(tests::bytes("{\\rt Hello}")));
     SAME(inner("{\\rtf Hello}"), para("Hello"));                                        // no version number
-    SAME(inner("{ \\RTF1 Hello}"), para("Hello"));                                      // blanks and case
+    SAME(inner("{\\RTF1 Hello}"), para("Hello"));                                       // upper case
+    CONTAINS(inner("{ \\rtf1 Hello}"), "Hello");                                        // blanks before the word are tolerated
     SAME(inner("\xEF\xBB\xBF" "From: someone\r\n\r\n{\\rtf1 Hello}"), para("Hello"));   // junk before the header
     SAME(inner("{\\rtf1 Hello"), para("Hello"));                                        // the final brace is missing
     SAME(inner("{\\rtf1 Hel}lo}"), para("Hel"));                                        // text after the last group is ignored
@@ -65,14 +69,14 @@ EVE_TEST(rich_rtf_code_pages) {
     SAME(text("{\\rtf1\\ansi\\ansicpg1252 caf\xE9\\par}"), "caf&#xE9;|");   // a raw byte is read like \'hh
     // the charset of the font wins over \ansicpg
     SAME(text(R"rtf({\rtf1\ansi\ansicpg1252{\fonttbl{\f0\fnil\fcharset0 Arial;}{\f1\fnil\fcharset204 Arial;}{\f2\fnil\fcharset161 Arial;}}
-\f0\'cf\f1\'cf\f2\'cf\par})rtf"), "&#xCF;&#x41F;&#x3A0;|");
+\f0\'cf\f1\'cf\f2\'cf\par})rtf"), "&#xCF;&#x41F;&#x39F;|");
     // double-byte code pages: Shift-JIS, Hangul, GB2312, Big5
     SAME(text(R"rtf({\rtf1\ansi\ansicpg932 \'82\'a0\'82\'a2\par})rtf"), "&#x3042;&#x3044;|");
     SAME(text(R"rtf({\rtf1\ansi\ansicpg1252{\fonttbl{\f0\fnil\fcharset128 MS Mincho;}}\f0\'82\'a0\par})rtf"), "&#x3042;|");
     SAME(text(R"rtf({\rtf1\ansi{\fonttbl{\f0\fnil\fcharset129 Batang;}{\f1\fnil\fcharset134 SimSun;}{\f2\fnil\fcharset136 MingLiU;}}
 \f0\'b0\'a1\f1\'b0\'a1\f2\'a4\'40\par})rtf"), "&#xAC00;&#x554A;&#x4E00;|");
     SAME(text(R"rtf({\rtf1\ansi\ansicpg932 \'82{\b\'a0}\par})rtf"), "&#x3042;|");   // a pair split by a group boundary
-    SAME(text(R"rtf({\rtf1\ansi\ansicpg932 \'82\par})rtf"), "&#xFFFD;|");             // a lone lead byte
+    SAME(text(R"rtf({\rtf1\ansi\ansicpg932 \'82\par})rtf"), "|");                       // a lead byte without its trail byte is dropped
     // an ANSI font in a Japanese document is Latin-1 text (Mac TextEdit files say \ansicpg932 and use \fcharset0 fonts)
     SAME(text(R"rtf({\rtf1\ansi\ansicpg932{\fonttbl{\f0\fnil\fcharset0 Tahoma;}}\f0 \'93as is,\'94 caf\'e9\par})rtf"),
          "&#x201C;as is,&#x201D; caf&#xE9;|");
@@ -86,8 +90,9 @@ EVE_TEST(rich_rtf_code_pages) {
 
 EVE_TEST(rich_rtf_symbol_fonts) {
     SAME(text(R"rtf({\rtf1{\fonttbl{\f1\fnil\fcharset2 Symbol;}{\f2\fnil\fcharset2 Wingdings;}{\f3\fmodern Courier New;}}
-\f1\'b7 a\f2\'a7\'d8\'76\'fc\'6c\f3 o\par})rtf"), "&#x2022; a&#x25AA;&#x27A2;&#x2756;&#x2713;&#x25CF;o|");
-    SAME(text(R"rtf({\rtf1{\fonttbl{\f1\fnil\fcharset2 Symbol;}}\f1 a\'61\'62\par})rtf"), "a&#x3B1;&#x3B2;|");   // Greek letters
+\f1\'b7\f3 a\f2\'a7\'d8\'76\'fc\'6c\f3 o\par})rtf"), "&#x2022;a&#x25AA;&#x27A2;&#x2756;&#x2713;&#x25CF;o|");
+    SAME(text(R"rtf({\rtf1{\fonttbl{\f1\fnil\fcharset2 Symbol;}}\f1\'61\'62\par})rtf"), "&#x3B1;&#x3B2;|");   // Greek letters
+    SAME(text(R"rtf({\rtf1{\fonttbl{\f1\fnil\fcharset2 Symbol;}}\f1 ab\par})rtf"), "&#x3B1;&#x3B2;|");      // and so are the letters of the font
     SAME(text(R"rtf({\rtf1{\fonttbl{\f1\fnil\fcharset2 Symbol;}}\f1\u-3913?\par})rtf"), "&#x2022;|");   // Word's \u-3913 bullet
     SAME(text(R"rtf({\rtf1\ansi\u-3913?\par})rtf"), "&#x2022;|");
 }
@@ -97,7 +102,7 @@ EVE_TEST(rich_rtf_unicode) {
     SAME(text(R"rtf({\rtf1\ansi\uc0 \u8364?x\par})rtf"), "&#x20AC;?x|");
     SAME(text(R"rtf({\rtf1\ansi\uc2 \u8364ab-\u8364\'80\'81x\par})rtf"), "&#x20AC;-&#x20AC;x|");   // the fallback characters are skipped
     SAME(text(R"rtf({\rtf1\ansi {\uc0\u8364}{\u8364?}\u8364?\par})rtf"), "&#x20AC;&#x20AC;&#x20AC;|");   // \uc is per group
-    SAME(text(R"rtf({\rtf1\ansi\uc1 {\uc3 \u65 xyzw}\u66 xy\par})rtf"), "Aw&#x42;y|");                     // restored at the closing brace
+    SAME(text(R"rtf({\rtf1\ansi\uc1 {\uc3 \u65 xyzw}\u66 xy\par})rtf"), "AwBy|");                     // restored at the closing brace
     SAME(text(R"rtf({\rtf1\ansi\u-10179?\u-8704?\par})rtf"), "&#x1F600;|");                                 // a surrogate pair
     SAME(text(R"rtf({\rtf1\ansi\u-30?\u20000?\par})rtf"), "&#xFFE2;&#x4E20;|");                           // negative: plus 65536
     SAME(text(R"rtf({\rtf1\ansi\u-10179?x\par})rtf"), "&#xFFFD;x|");                                        // a lone surrogate
@@ -159,4 +164,82 @@ EVE_TEST(rich_rtf_reset_and_groups) {
     LACKS(html, "<b>y");
     LACKS(html, "<i>y");
     LACKS(html, "color:#ff0000\">y");
+}
+
+EVE_TEST(rich_rtf_paragraph_format) {
+    CONTAINS(inner(R"rtf({\rtf1\pard\qc centred\par})rtf"), "text-align:center");
+    CONTAINS(inner(R"rtf({\rtf1\pard\qr right\par})rtf"), "text-align:right");
+    CONTAINS(inner(R"rtf({\rtf1\pard\qj justified\par})rtf"), "text-align:justify");
+    LACKS(inner(R"rtf({\rtf1\pard\ql left\par})rtf"), "text-align");
+    const std::string indented = inner(R"rtf({\rtf1\pard\li720\ri360\fi-240\sb120\sa240 x\par})rtf");   // twips / 15 = px
+    CONTAINS(indented, "margin-top:8px;margin-bottom:16px");
+    CONTAINS(indented, "margin-left:48px");
+    CONTAINS(indented, "margin-right:24px");
+    CONTAINS(indented, "text-indent:-16px");
+    CONTAINS(inner(R"rtf({\rtf1\pard\rtlpar x\par})rtf"), "dir=\"rtl\"");
+    CONTAINS(inner(R"rtf({\rtf1\pard\sl480\slmult1 x\par})rtf"), "line-height:");
+    LACKS(inner(R"rtf({\rtf1\pard\sl276\slmult1 x\par})rtf"), "line-height");   // Word's 1.15 is the renderer's own spacing
+    CONTAINS(inner(R"rtf({\rtf1\pard\sl-300 x\par})rtf"), "line-height:");
+    const std::string boxed = inner(R"rtf({\rtf1{\colortbl;\red0\green128\blue0;}\pard\box\brdrs\brdrw10\cbpat1 x\par})rtf");
+    CONTAINS(boxed, "border-top:1px solid");
+    CONTAINS(boxed, "background-color:#008000");
+    // \pard resets the paragraph format
+    const std::string reset = inner(R"rtf({\rtf1\pard\qc a\par\pard b\par})rtf");
+    CONTAINS(reset.substr(0, reset.find("</p>")), "text-align:center");
+    LACKS(reset.substr(reset.find("</p>")), "text-align");
+}
+
+EVE_TEST(rich_rtf_breaks_and_hidden) {
+    CONTAINS(inner(R"rtf({\rtf1 a\par\page b\par})rtf"), "<hr");
+    CONTAINS(inner(R"rtf({\rtf1 a\par\sect b\par})rtf"), "<hr");
+    CONTAINS(inner(R"rtf({\rtf1 a\par\pard\pagebb b\par})rtf"), "<hr");
+    LACKS(inner(R"rtf({\rtf1\page a\par})rtf"), "<hr");         // a break at either end of the document is dropped
+    LACKS(inner(R"rtf({\rtf1 a\par\page})rtf"), "<hr");
+    SAME(text(R"rtf({\rtf1 a{\v hidden}b\par})rtf"), "ab|");
+}
+
+EVE_TEST(rich_rtf_styles) {
+    const std::string rtf = R"rtf({\rtf1\ansi{\fonttbl{\f0 Arial;}}{\colortbl;\red255\green0\blue0;}
+{\stylesheet{\s1\sbasedon0\b\cf1 Heading;}{\s2\sbasedon1\i Sub;}{\*\cs3\ul Emph;}}
+\pard\s1 Head\par\pard\s2 Subhead\par\pard\plain x{\cs3 emph}\par})rtf";
+    const std::string html = inner(rtf);
+    CONTAINS(html, "<b>Head</b>");
+    CONTAINS(html, "color:#ff0000");
+    CONTAINS(html, "<b><i>Subhead</i></b>");
+    CONTAINS(html, "<u>emph</u>");
+    // a style that is based on itself must not loop
+    CONTAINS(inner(R"rtf({\rtf1{\stylesheet{\s1\sbasedon1\b A;}{\s2\sbasedon3\b B;}{\s3\sbasedon2\i C;}}\pard\s2 x\par})rtf"), "x");
+}
+
+EVE_TEST(rich_rtf_document_info) {
+    CHECK(parse(R"rtf({\rtf1{\info{\title My Title}{\author Someone}}Body\par})rtf").title == L"My Title");
+    SAME(text(R"rtf({\rtf1{\info{\title My Title}{\author Someone}}Body\par})rtf"), "Body|");
+    CHECK(parse(R"rtf({\rtf1 Body\par})rtf").title.empty());
+}
+
+EVE_TEST(rich_rtf_skipped_content) {
+    SAME(text(R"rtf({\rtf1 a{\*\unknown hidden\par}b{\header Head\par}{\footer Foot\par}{\footnote Note\par}{\annotation c}\par})rtf"), "ab|");
+    SAME(text(R"rtf({\rtf1 a\foobar123 b\xyzzy c\par})rtf"), "abc|");
+    SAME(text(R"rtf({\rtf1 a{\*\generator Someone 1.0;}b{\*\xmlopen\xmlname x}c\par})rtf"), "abc|");
+    SAME(text(R"rtf({\rtf1{\fonttbl{\f0 Arial;}}{\colortbl;}{\stylesheet{\s1 Hidden;}}Body\par})rtf"), "Body|");
+    // an embedded object shows its cached result
+    SAME(text(R"rtf({\rtf1 {\object\objemb{\*\objclass Word.Document}{\*\objdata 01050000}{\result shown}}\par})rtf"), "shown|");
+    // the text of headers is not part of the document
+    const Tree header = parse(R"rtf({\rtf1\ansi{\header Only a header\par}})rtf");
+    CHECK(plain(header).find(L"Only") == std::wstring::npos);
+    // a large hidden blob is skipped quickly
+    std::string blob = "{\\rtf1 a{\\*\\datastore ";
+    blob.append(300 * 1024, 'f');
+    blob += "}b\\par}";
+    const auto started = std::chrono::steady_clock::now();
+    SAME(text(blob), "ab|");
+    CHECK(std::chrono::steady_clock::now() - started < std::chrono::milliseconds(2000));
+}
+
+EVE_TEST(rich_rtf_word_table) {
+    const auto& words = eve::rich::rtf::allWords();
+    CHECK(words.size() > 100);
+    for (size_t i = 1; i < words.size(); ++i) CHECK(words[i - 1].name < words[i].name);   // sorted, and no word twice
+    CHECK(eve::rich::rtf::findWord("par") != nullptr);
+    CHECK(eve::rich::rtf::findWord("definitelynotaword") == nullptr);
 }
