@@ -108,8 +108,9 @@ struct Document {
 // The page a preview is drawn on: the pane's own rectangle when the shell supplied one, otherwise a `side` square.
 // Thumbnails always pass view == 0, so they stay square.
 [[nodiscard]] inline Viewport pageSize(const Document& doc, UINT side) noexcept {
-    if (!doc.view.width || !doc.view.height) return {side, side};
-    return {std::clamp<UINT>(doc.view.width, 240, maxSide), std::clamp<UINT>(doc.view.height, 160, maxSide)};
+    const UINT dpi = std::clamp<UINT>(doc.view.dpi ? doc.view.dpi : 96, 48, 480);
+    if (!doc.view.width || !doc.view.height) return {side, side, dpi};
+    return {std::clamp<UINT>(doc.view.width, 240, maxSide), std::clamp<UINT>(doc.view.height, 160, maxSide), dpi};
 }
 struct IFormatHandler {
     virtual ~IFormatHandler() = default;
