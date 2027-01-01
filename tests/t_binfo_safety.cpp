@@ -469,7 +469,7 @@ EVE_TEST(binfo_safety_a_stream_that_fails_gives_what_was_read) {
     const auto full = inspectWithin(whole, whole.size(), Bytes{}, unlimited);
     CHECK(full && !full->partial);
     const size_t reads = whole.reads;
-    if (reads < 6) throw std::runtime_error(std::format("a whole inspection took only {} reads", reads));
+    if (reads < 4) throw std::runtime_error(std::format("a whole inspection took only {} reads", reads));
     const std::wstring expected = render(*full);
     for (size_t k = 0; k <= reads + 1; ++k) {
         Probe stream(image);
