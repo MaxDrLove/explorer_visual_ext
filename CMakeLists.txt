@@ -5,6 +5,12 @@ if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "Use MSVC x64 and the Windows 11 SDK")
 endif()
 
+# Keep the build machine's paths (and so its user name) out of the binaries: __FILE__ and the WIL failure records lose the checkout and build prefixes.
+foreach(prefix "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}")
+  file(TO_NATIVE_PATH "${prefix}" native_prefix)
+  add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/d1trimfile:${native_prefix}>")
+endforeach()
+
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
