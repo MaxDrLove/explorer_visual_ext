@@ -432,12 +432,10 @@ private:
         if (name == "min") return pick([](float a, float b) { return a < b; });
         if (name == "max") return pick([](float a, float b) { return a > b; });
         if (name == "clamp" && args.size() == 3) {
-            const float lo = scalar(args[0]), value = scalar(args[1]), hi = scalar(args[2]);
+            if (args[0].isNumber != args[1].isNumber || args[1].isNumber != args[2].isNumber) return invalid();
             if (symbolic && args[1].pct != 0 && args[1].px == 0) return args[1];
-            Quantity q;
-            q.isNumber = args[1].isNumber;
-            (q.isNumber ? q.number : q.px) = std::max(lo, std::min(value, hi));
-            return q;
+            const auto& upper = scalar(args[1]) > scalar(args[2]) ? args[2] : args[1];
+            return scalar(upper) < scalar(args[0]) ? args[0] : upper;
         }
         if (name == "abs" && args.size() == 1) {
             auto q = args[0];
@@ -1032,7 +1030,7 @@ bool matchPseudo(const Pseudo& p, int32_t index, const std::vector<ElementView>&
         return nthMatches(p.a, p.b, after + 1);
     }
     case K::nthOfType: return nthMatches(p.a, p.b, v.ofType);
-    case K::root: return index == 0 || v.node->tag == "html";
+    case K::root: return index > 0 && v.parent == 0;
     case K::empty: return !v.hasContent;
     case K::checked: return v.node->attribute("checked") != nullptr;
     case K::disabled: return v.node->attribute("disabled") != nullptr;

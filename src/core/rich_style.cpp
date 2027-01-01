@@ -481,7 +481,8 @@ private:
 
     [[nodiscard]] std::optional<Len> lengthOf(std::wstring_view v, bool allowAuto) const {
         if (is(v, "auto") || is(v, "none") || is(v, "normal")) return allowAuto ? std::optional<Len>{Len{}} : std::nullopt;
-        const auto l = css::parseLength(v, unit());
+        // min()/max()/clamp() compare against the page width: exact for top-level boxes, a fair guess for nested ones.
+        const auto l = css::parseLength(v, unit(env_.viewportWidth));
         if (!l.valid) return std::nullopt;
         return Len{clampPx(l.px), std::clamp(l.pct, -10000.f, 10000.f), true};
     }
@@ -693,11 +694,13 @@ private:
             break;
         case K::background: {
             Argb color = 0;
+            bool invalid = false;   // a token that is written like a colour but is not one voids the whole declaration
             for (const auto token : css::splitSpace(v, 16)) {
                 if (const auto c = colorOf(token, env_.dark)) { color = *c; break; }
                 if (const auto g = gradientColor(token, env_.dark)) { color = *g; break; }
+                invalid = invalid || (!token.empty() && (token.front() == L'#' || css::startsWithNoCase(token, "rgb") || css::startsWithNoCase(token, "hsl")));
             }
-            s.background = color;
+            if (!invalid) s.background = color;
             break;
         }
         case K::backgroundImage:
@@ -770,7 +773,8 @@ private:
             if (is(v, "fit-content") || is(v, "max-content") || is(v, "min-content") || is(v, "-webkit-fill-available")
                 || is(v, "stretch") || css::startsWithNoCase(v, "fit-content(")) { *target = Len{}; break; }
             if (const auto l = lengthOf(v, true)) {
-                if (l->set && (l->px < 0 || l->pct < 0)) break;
+                // calc() may legitimately mix a negative px part with a percentage; only a plainly negative size is invalid.
+                if (l->set && ((l->px < 0 && l->pct <= 0) || (l->pct < 0 && l->px <= 0))) break;
                 *target = *l;
             }
             break;
