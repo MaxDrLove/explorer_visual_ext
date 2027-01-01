@@ -80,11 +80,13 @@ struct Book {
     std::string styles, sharedStrings, workbookPr, workbookTail, core, app, theme;
     std::string packageRels;   // further relationships of the package itself (a thumbnail, ...)
     std::vector<std::pair<std::string, Buffer>> extra;   // any further parts (thumbnail, vbaProject.bin, ...)
+    size_t junkBefore = 0, junkAfter = 0;                // empty parts written before and after the real ones
     bool store = false;
 
     [[nodiscard]] Buffer zip() const {
         std::vector<std::pair<std::string, Buffer>> parts;
         const auto add = [&](std::string name, std::string_view data) { parts.emplace_back(std::move(name), buffer(data)); };
+        for (size_t i = 0; i < junkBefore; ++i) parts.emplace_back(std::format("before/{}.bin", i), Buffer{});
         add("[Content_Types].xml", std::string(xmlHead) +
             "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
             "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
@@ -122,6 +124,7 @@ struct Book {
         if (!core.empty()) add("docProps/core.xml", core);
         if (!app.empty()) add("docProps/app.xml", app);
         for (const auto& part : extra) parts.push_back(part);
+        for (size_t i = 0; i < junkAfter; ++i) parts.emplace_back(std::format("after/{}.bin", i), Buffer{});
         return packZipBytes(parts, store);
     }
 };
@@ -318,6 +321,14 @@ inline Buffer patched(Buffer zip, std::string_view name, size_t field, uint64_t 
     const size_t at = centralEntry(zip, name);
     CHECK(at < zip.size());
     put(zip, at + field, value, bytes);
+    return zip;
+}
+// The same package with the part `from` listed under `to` (same length), as if the part were missing.
+inline Buffer renamed(Buffer zip, std::string_view from, std::string_view to) {
+    CHECK(from.size() == to.size());
+    const size_t at = centralEntry(zip, from);
+    CHECK(at < zip.size());
+    for (size_t i = 0; i < to.size(); ++i) zip[at + 46 + i] = static_cast<std::byte>(to[i]);
     return zip;
 }
 // A workbook whose only worksheet carries `filler` bytes of blanks between its two rows.

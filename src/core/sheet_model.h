@@ -11,8 +11,8 @@ namespace eve::sheet {
 // Limits against hostile files. Reaching one shortens the preview (fewer rows, a skipped part) and never fails it.
 inline constexpr size_t maxSheets = 64, maxRows = 5000, maxColumns = 200, maxMerges = 10'000, maxStyles = 65'536,
                         maxStrings = 1'000'000, maxStringChars = 16 * MiB, maxCells = 1'000'000,
-                        maxKeptCells = 400'000, maxCellChars = 2048, maxSmallPart = 8 * MiB, maxPart = 32 * MiB,
-                        maxInflated = 256 * MiB, maxEntries = 10'000, maxColumnSpans = 2048;
+                        maxKeptCells = 400'000, maxKeptChars = 8 * MiB, maxCellChars = 2048, maxSmallPart = 8 * MiB,
+                        maxPart = 32 * MiB, maxInflated = 256 * MiB, maxEntries = 10'000, maxColumnSpans = 2048;
 inline constexpr uint32_t maxSheetRow = 1'048'576, maxSheetColumn = 16'384;
 
 // "A", "Z", "AA", ... "XFD" for a one-based column.

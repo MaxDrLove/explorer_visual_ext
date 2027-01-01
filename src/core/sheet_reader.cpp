@@ -9,7 +9,11 @@
 namespace eve::sheet {
 namespace {
 using doc::Node;
-constexpr ULONGLONG timeLimit = 6000;   // ms; later parts stop delivering data after that
+// Milliseconds after which the parts of a workbook stop delivering data. Thumbnails and properties are asked for in
+// bulk, so they give up sooner than a preview does.
+constexpr ULONGLONG timeLimit(Depth depth) noexcept {
+    return depth == Depth::properties ? 2500 : depth == Depth::thumbnail ? 4000 : 6000;
+}
 
 // ---- numbers and cell references ---------------------------------------------------------------------------------
 template<class Char> std::optional<uint32_t> whole(std::basic_string_view<Char> s) noexcept {
@@ -75,24 +79,41 @@ bool rangeOf(std::wstring_view text, Range& out) noexcept {
 
 // ---- streaming XML -----------------------------------------------------------------------------------------------
 // Pull reader over xmllite that reports an end for every start (xmllite reports none for an empty element) and
-// copies names and values, which xmllite invalidates on the next call.
+// copies names and values, which xmllite invalidates on the next call. Nothing it hands out is longer than a worksheet
+// needs: xmllite's GetValue copies a whole text node (about 60 bytes of memory per character, whatever the node holds),
+// so text is read in pieces and cut off, and elements keep only their first few attributes.
 class Cursor {
+    static constexpr size_t maxAttributes = 32, maxName = 64, maxAttributeChars = 1024, maxTextChars = maxCellChars + 64;
     wil::com_ptr<IXmlReader> reader_;
     bool closing_{};
+    std::wstring clipped(const WCHAR* p, UINT n, size_t limit) const {
+        return p ? std::wstring(p, std::min<size_t>(n, limit)) : std::wstring();
+    }
     std::wstring local() const {
         const WCHAR* p = nullptr;
         UINT n = 0;
-        return SUCCEEDED(reader_->GetLocalName(&p, &n)) && p ? std::wstring(p, n) : std::wstring();
+        return SUCCEEDED(reader_->GetLocalName(&p, &n)) ? clipped(p, n, maxName) : std::wstring();
     }
     std::wstring prefix() const {
         const WCHAR* p = nullptr;
         UINT n = 0;
-        return SUCCEEDED(reader_->GetPrefix(&p, &n)) && p ? std::wstring(p, n) : std::wstring();
+        return SUCCEEDED(reader_->GetPrefix(&p, &n)) ? clipped(p, n, maxName) : std::wstring();
     }
-    std::wstring value() const {
+    std::wstring attributeValue() const {
         const WCHAR* p = nullptr;
         UINT n = 0;
-        return SUCCEEDED(reader_->GetValue(&p, &n)) && p ? std::wstring(p, n) : std::wstring();
+        return SUCCEEDED(reader_->GetValue(&p, &n)) ? clipped(p, n, maxAttributeChars) : std::wstring();
+    }
+    std::wstring textValue() const {
+        std::wstring out;
+        WCHAR piece[1024];
+        while (out.size() < maxTextChars) {
+            UINT got = 0;
+            const auto wanted = static_cast<UINT>(std::min(std::size(piece), maxTextChars - out.size()));
+            if (FAILED(reader_->ReadValueChunk(piece, wanted, &got)) || !got) break;
+            out.append(piece, got);
+        }
+        return out;
     }
 public:
     enum class Event : uint8_t { open, close, text, done };
@@ -117,8 +138,8 @@ public:
                     do {
                         auto attribute = local();
                         if (attribute != L"xmlns" && prefix() != L"xmlns")
-                            attributes.emplace_back(std::move(attribute), value());
-                    } while (reader_->MoveToNextAttribute() == S_OK);
+                            attributes.emplace_back(std::move(attribute), attributeValue());
+                    } while (attributes.size() < maxAttributes && reader_->MoveToNextAttribute() == S_OK);
                     reader_->MoveToElement();
                 }
                 closing_ = empty;
@@ -130,7 +151,7 @@ public:
             case XmlNodeType_Text:
             case XmlNodeType_CDATA:
             case XmlNodeType_Whitespace:
-                text = value();
+                text = textValue();
                 return Event::text;
             default: break;
             }
@@ -143,10 +164,15 @@ public:
     }
     // Consumes the element just opened, whatever it holds.
     void skip() {
+        if (closing_) {
+            closing_ = false;
+            return;
+        }
         for (int depth = 1; depth > 0;) {
-            const auto event = next();
-            if (event == Event::done) return;
-            depth += event == Event::open ? 1 : event == Event::close ? -1 : 0;
+            XmlNodeType type{};
+            if (reader_->Read(&type) != S_OK) return;
+            if (type == XmlNodeType_Element) depth += reader_->IsEmptyElement() ? 0 : 1;
+            else if (type == XmlNodeType_EndElement) --depth;
         }
     }
     // Consumes the element just opened and returns its text. `rich` is a shared-string item or an inline string: only
@@ -397,16 +423,25 @@ struct SheetLimit {
     bool skipRest = true;        // keep scanning after the last row kept, to find the merged cells that follow the data
     bool dimensionOnly = false;  // stop at <sheetData> when the file declares its dimension
 };
+// What the sheets read so far hold, which the limits count across the whole workbook.
+struct Kept {
+    size_t cells{}, chars{};   // cells, and characters of the text they carry
+};
 
 class SheetParser {
+    // Past the rows that are kept, the sheet is still scanned for the merged cells that follow it, but no further than
+    // this, so that one huge sheet leaves time for the others.
+    static constexpr size_t maxSkippedRows = 200'000;
+    static constexpr uint64_t maxSkipBytes = 16 * MiB;
     Cursor& cur_;
     const Workbook& book_;
     Sheet& sheet_;
     SheetLimit limit_;
     Budget& budget_;
     int64_t& maxShared_;
-    size_t& kept_;
+    Kept& kept_;
     size_t parsed_{}, skipped_{};
+    uint64_t skipUntil_{};   // Budget::inflated at which the scan past the rows kept ends
     uint32_t nextRow_ = 1, lastColumn_{};
     bool skipping_{}, stopped_{};
 
@@ -423,6 +458,7 @@ class SheetParser {
     }
     uint32_t keep(std::wstring text) {
         if (text.size() > maxCellChars) text.resize(maxCellChars);
+        kept_.chars += text.size();
         sheet_.texts.push_back(std::move(text));
         return static_cast<uint32_t>(sheet_.texts.size() - 1);
     }
@@ -481,7 +517,7 @@ class SheetParser {
                 }
             }
         }
-        if (!valid) return;
+        if (stopped_ || !valid) return;   // a cell cut short by the end of the data is not shown
         if (++parsed_ > maxCells) {
             sheet_.truncated = true;
             stopped_ = true;
@@ -490,13 +526,16 @@ class SheetParser {
         Cell cell;
         cell.column = column;
         cell.style = style;
+        // Text is stored only for a cell that will be kept.
+        const bool room = column <= limit_.columns && kept_.cells < maxKeptCells && kept_.chars < maxKeptChars;
+        const auto store = [&](const std::wstring& text) { return room ? keep(text) : 0u; };
         const auto asNumber = [&](const std::wstring& text) {
             if (const auto n = numberOf(text)) {
                 cell.kind = Kind::number;
                 cell.number = *n;
             } else if (!text.empty()) {
                 cell.kind = Kind::text;
-                cell.text = keep(text);
+                cell.text = store(text);
             }
         };
         if (type == L"s") {
@@ -509,7 +548,7 @@ class SheetParser {
         } else if (type == L"str" || type == L"inlineStr") {
             if (hasInline || hasValue) {
                 cell.kind = Kind::text;
-                cell.text = keep(hasInline ? inlineText : value);
+                cell.text = store(hasInline ? inlineText : value);
             }
         } else if (type == L"b") {
             if (hasValue) {
@@ -519,7 +558,7 @@ class SheetParser {
         } else if (type == L"e") {
             if (hasValue) {
                 cell.kind = Kind::error;
-                cell.text = keep(value);
+                cell.text = store(value);
             }
         } else if (type == L"d") {
             if (const auto serial = hasValue ? serialOf(ascii(value), book_.date1904) : std::nullopt) {
@@ -532,17 +571,17 @@ class SheetParser {
             asNumber(value);
         } else if (hasInline) {
             cell.kind = Kind::text;
-            cell.text = keep(inlineText);
+            cell.text = store(inlineText);
         }
         if (cell.kind == Kind::blank && !book_.format(style).visible) return;
         track(row.number, column);
         if (column > limit_.columns) return;
-        if (kept_ >= maxKeptCells) {
+        if (!room) {
             sheet_.truncated = true;
             stopped_ = true;
             return;
         }
-        ++kept_;
+        ++kept_.cells;
         row.cells.push_back(cell);
     }
     void readRow() {
@@ -554,7 +593,7 @@ class SheetParser {
         entry.height = std::clamp(real(ascii(cur_.attribute(L"ht")), 0.f), 0.f, 1000.f);
         entry.hidden = truthy(cur_.attribute(L"hidden"));
         if (skipping_) {
-            if (++skipped_ > 200'000) stopped_ = true;
+            if (++skipped_ > maxSkippedRows || budget_.inflated > skipUntil_) stopped_ = true;
             cur_.skip();
             return;
         }
@@ -569,6 +608,7 @@ class SheetParser {
                 return;
             }
             skipping_ = true;
+            skipUntil_ = budget_.inflated + maxSkipBytes;
             cur_.skip();
             return;
         }
@@ -637,7 +677,7 @@ class SheetParser {
     }
 public:
     SheetParser(Cursor& cursor, const Workbook& book, Sheet& sheet, const SheetLimit& limit, Budget& budget,
-                int64_t& maxShared, size_t& kept)
+                int64_t& maxShared, Kept& kept)
         : cur_(cursor), book_(book), sheet_(sheet), limit_(limit), budget_(budget), maxShared_(maxShared),
           kept_(kept) {}
     void run() {
@@ -669,12 +709,13 @@ public:
                 readMerge();
             }
         }
+        if (stopped_ && budget_.spent()) sheet_.truncated = true;
         normalize();
     }
 };
 
 void loadSheet(const Zip& zip, Budget& budget, const Workbook& book, Sheet& sheet, const std::string& path,
-               const SheetLimit& limit, int64_t& maxShared, size_t& kept) {
+               const SheetLimit& limit, int64_t& maxShared, Kept& kept) {
     const Member* member = path.empty() ? nullptr : zip.find(path);
     if (!member) {
         sheet.failed = true;
@@ -790,7 +831,7 @@ Result<std::shared_ptr<const Workbook>> readWorkbook(const Document& doc, Depth 
         return std::shared_ptr<const Workbook>(std::move(book));
     }
     Budget budget;
-    budget.deadline = GetTickCount64() + timeLimit;
+    budget.deadline = GetTickCount64() + timeLimit(depth);
 
     const auto packageRels = relationshipsOf(*zip, {}, budget);
     const std::string mainPart =
@@ -803,6 +844,7 @@ Result<std::shared_ptr<const Workbook>> readWorkbook(const Document& doc, Depth 
     if (const Node* protection = workbook->child("workbookProtection"))
         book->locked = truthy(protection->attr("lockStructure"));
     book->macros = zip->find("xl/vbaProject.bin") != nullptr;
+    readDocumentProperties(*zip, budget, *book);
 
     if (depth != Depth::properties) {
         Colors colors;
@@ -836,7 +878,7 @@ Result<std::shared_ptr<const Workbook>> readWorkbook(const Document& doc, Depth 
     }
 
     int64_t maxShared = -1;
-    size_t kept = 0;
+    Kept kept;
     bool first = true;
     for (size_t i = 0; i < book->sheets.size(); ++i) {
         Sheet& sheet = book->sheets[i];
@@ -848,9 +890,13 @@ Result<std::shared_ptr<const Workbook>> readWorkbook(const Document& doc, Depth 
         else if (depth == Depth::properties) limit = {1000, static_cast<uint32_t>(maxColumns), false, true};
         loadSheet(*zip, budget, *book, sheet, paths[i], limit, maxShared, kept);
     }
-    if (maxShared >= 0 && depth != Depth::properties)
-        readSharedStrings(*zip, budget, *book, targetOfType(rels, "sharedStrings", mainPart).value_or("xl/sharedStrings.xml"), maxShared);
-    readDocumentProperties(*zip, budget, *book);
+    if (maxShared >= 0 && depth != Depth::properties) {
+        // The strings are read last, after the sheets that use them: they get a moment of their own even when the
+        // sheets used up the time or the inflation budget.
+        Budget own;
+        own.deadline = std::max(budget.deadline, GetTickCount64() + 1500);
+        readSharedStrings(*zip, own, *book, targetOfType(rels, "sharedStrings", mainPart).value_or("xl/sharedStrings.xml"), maxShared);
+    }
     return std::shared_ptr<const Workbook>(std::move(book));
 } catch (const std::bad_alloc&) {
     return fail("Out of memory while reading the workbook", E_OUTOFMEMORY);
@@ -865,7 +911,7 @@ Result<wil::com_ptr<IWICBitmapSource>> embeddedThumbnail(const Document& doc) tr
     auto zip = Zip::open(doc.stream);
     if (!zip) return std::unexpected(zip.error());
     Budget budget;
-    budget.deadline = GetTickCount64() + timeLimit;
+    budget.deadline = GetTickCount64() + timeLimit(Depth::thumbnail);
     std::vector<std::string> names;
     const auto rels = relationshipsOf(*zip, {}, budget);
     if (const auto path = targetOfType(rels, "thumbnail", "[Content_Types].xml")) names.push_back(*path);
