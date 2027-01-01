@@ -1,0 +1,31 @@
+#include <winver.h>
+
+// Generated from cmake/version.rc.in. Explorer shows these fields in Properties > Details, and the Preview pane of this very project reads them.
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
+PRODUCTVERSION  @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+FILEFLAGS       0
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        @EVE_FILE_TYPE@
+FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "MaxDrLove"
+            VALUE "FileDescription",  "@EVE_DESCRIPTION@"
+            VALUE "FileVersion",      "@PROJECT_VERSION@"
+            VALUE "InternalName",     "@EVE_TARGET@"
+            VALUE "LegalCopyright",   "@EVE_COPYRIGHT@"
+            VALUE "OriginalFilename", "@EVE_TARGET@@EVE_EXTENSION@"
+            VALUE "ProductName",      "Explorer Visual Ext"
+            VALUE "ProductVersion",   "@PROJECT_VERSION@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 0x04B0
+    END
+END

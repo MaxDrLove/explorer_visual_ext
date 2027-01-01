@@ -60,6 +60,21 @@
 
 ## Quick start
 
+### Download a release
+
+Download `explorer_visual_ext-v<version>-win-x64.zip` and its `.sha256` file from the [latest release](https://github.com/MaxDrLove/explorer_visual_ext/releases/latest). The extension needs only **Windows 11 x64**: no compiler, C++ runtime or administrator rights. Extract the zip to a folder you will keep, because Windows loads the DLL from there. The folder has the same `dist`, `scripts` and `docs` layout as the repository, so the commands in this README work from it, apart from the build ones. In 64-bit PowerShell:
+
+```powershell
+Get-FileHash .\explorer_visual_ext-v<version>-win-x64.zip      # must match the .sha256 file
+cd .\explorer_visual_ext-v<version>-win-x64
+Get-ChildItem -Recurse | Unblock-File                           # clear the "downloaded from the Internet" mark
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\register.ps1
+```
+
+The binaries are not code-signed. Add `-WhatIf` to `register.ps1` to see the planned action first, and read [Install in File Explorer](#install-in-file-explorer) for what registration changes.
+
+### Build from source
+
 You need **Windows 11 x64**, Visual Studio 2022 Build Tools with **Desktop development with C++** (MSVC v143 14.44 or later), the Windows 11 SDK, CMake 3.28+ and Ninja. The first build downloads eight dependencies as source archives pinned to a commit (WIL, stb, miniz, nlohmann/json, and the zstd, 7-Zip LZMA SDK, Brotli and woff2 decoders), then compiles the core, the tests, the CLI and the Shell DLL, which takes a few minutes. No vcpkg, .NET or Electron runtime is required by the extension.
 
 From the repository root, press **Ctrl+Shift+B** in VS Code or run the following in 64-bit PowerShell:
@@ -88,7 +103,7 @@ Open [the sample folder](docs/examples) in File Explorer. Choose **Large icons**
 Registration uses `HKCU\Software\Classes` and requires no administrator privileges. Before registering, the script generates the labeled type icons in `dist\icons`. Both registration scripts stop the `prevhost.exe` instances that loaded the extension and notify the Shell of association changes. The preview handler runs in the Windows `prevhost.exe` surrogate, and Explorer only hosts it once it is in the Windows [preview handler list](https://learn.microsoft.com/windows/win32/shell/how-to-register-a-preview-handler) (`HKCU\Software\Microsoft\Windows\CurrentVersion\PreviewHandlers`), so `register.ps1` adds that entry and `unregister.ps1` removes it.
 
 > [!IMPORTANT]
-> Windows loads `dist\explorer_visual_ext.dll` directly and the registry points at `dist\icons`. **Unregister before replacing or deleting them.** To uninstall, run `.\scripts\unregister.ps1`. If you moved the checkout first, running `register.ps1` or `unregister.ps1` from its new location repoints or removes the entries left at the old one.
+> Windows loads `dist\explorer_visual_ext.dll` directly and the registry points at `dist\icons`. **Unregister before replacing or deleting them.** To uninstall, run `.\scripts\unregister.ps1`. To upgrade, run it from the old folder, then register the new one. If you moved the checkout or the extracted release first, running `register.ps1` or `unregister.ps1` from its new location repoints or removes the entries left at the old one.
 
 > [!NOTE]
 > A File Explorer window keeps the preview host it used first. If a registration script had to stop a host that was showing one of these previews, that window's pane reads "This file can't be previewed" until you **close the window and open a new one**. Toggling the pane does not help. Windows opened after the script ran are not affected.
@@ -340,6 +355,16 @@ For example, a lean build with only the always-on handlers (19 handlers, 290 ext
 ```bat
 cmake --preset x64-release -DENABLE_EXTRA_CODECS=OFF -DENABLE_EXTRA_3D=OFF -DENABLE_EBOOK=OFF
 cmake --build --preset x64-release
+```
+
+### Releases
+
+`.\scripts\build.ps1` followed by `.\scripts\package.ps1` writes `build\release\explorer_visual_ext-v<version>-win-x64.zip` and its `.sha256` file. The version comes from `project(explorer_visual_ext VERSION …)` in [CMakeLists.txt](CMakeLists.txt) and is stamped into both binaries (Properties → Details). `package.ps1` refuses to pack a `dist` built from another version or a working tree with uncommitted changes, and checks that the packaged `register.ps1` runs under Windows PowerShell 5.1. To publish, tag the commit and upload both files:
+
+```powershell
+git tag -a v1.0.0 -m "Explorer Visual Ext 1.0.0"
+git push origin v1.0.0
+gh release create v1.0.0 (Get-ChildItem build\release -File).FullName --title "Explorer Visual Ext 1.0.0" --generate-notes
 ```
 
 ## License
