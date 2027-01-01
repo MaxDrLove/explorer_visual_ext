@@ -272,12 +272,12 @@ EVE_TEST(core_legacy) {
     CHECK(french.columns == 3 && french.comment == L"2 lignes | 3 colonnes | UTF-8");
     csv.language = Language{MAKELANGID(LANG_GERMAN, SUBLANG_GERMAN)};
     CHECK(take(csv.handler->read_properties(csv)).comment == L"2 lines | 3 columns | UTF-8");
-    auto single = open(".md", bytes("text"));
+    auto single = open(".py", bytes("text"));
     single.language = take(Language::parse("en"));
     CHECK(take(single.handler->read_properties(single)).comment == L"1 line | UTF-8");
     CHECK(take(Language::parse("auto")).id == GetUserDefaultUILanguage());
     CHECK(!Language::parse("unknown"));
-    CHECK(check(".md", bytes("# Markdown\r\ntext")).encoding == L"UTF-8");
+    CHECK(check(".py", bytes("# Markdown\r\ntext")).encoding == L"UTF-8");
     CHECK(check(".tsv", bytes("\xff\xfe" "a\0\t\0b\0"sv)).encoding == L"UTF-16LE");
     auto raw = exif();
     CHECK(check(".nef", raw).width == 32);
