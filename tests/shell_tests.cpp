@@ -1,5 +1,6 @@
 #include "server.h"
 #include <shobjidl.h>
+#include <servprov.h>
 #include <thumbcache.h>
 #include <propkey.h>
 #include <shlwapi.h>
@@ -232,6 +233,164 @@ void lifetime(HMODULE dll) {
     }
     stream.reset();
     THROW_HR_IF(E_FAIL, !DeleteFileW(file.c_str()));   // the stream denied deletion while it was open
+}
+// What a Preview pane does for the reader is observed through a site that answers for it: the links it opens and the text
+// it copies. Nothing starts a browser or touches the clipboard.
+struct Spy final : IServiceProvider, shell::IPreviewActions {
+    std::vector<std::wstring> opened, copied;
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) noexcept override {
+        if (!out) return E_POINTER;
+        *out = nullptr;
+        if (iid == IID_IUnknown || iid == __uuidof(IServiceProvider)) *out = static_cast<IServiceProvider*>(this);
+        else if (iid == __uuidof(shell::IPreviewActions)) *out = static_cast<shell::IPreviewActions*>(this);
+        if (!*out) return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() noexcept override { return ++refs_; }
+    ULONG STDMETHODCALLTYPE Release() noexcept override {
+        const ULONG left = --refs_;
+        if (!left) delete this;
+        return left;
+    }
+    HRESULT STDMETHODCALLTYPE QueryService(REFGUID service, REFIID iid, void** out) noexcept override {
+        return service == __uuidof(shell::IPreviewActions) ? QueryInterface(iid, out) : E_NOINTERFACE;
+    }
+    HRESULT STDMETHODCALLTYPE OpenLink(PCWSTR url) noexcept override {
+        opened.emplace_back(url);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE CopyText(PCWSTR text) noexcept override {
+        copied.emplace_back(text);
+        return S_OK;
+    }
+private:
+    ULONG refs_{1};
+};
+// The pane's keyboard state as the window procedure sees it: Ctrl held down for the lifetime of the object.
+class HeldControl {
+public:
+    HeldControl() {
+        THROW_IF_WIN32_BOOL_FALSE(GetKeyboardState(saved_));
+        BYTE keys[256];
+        std::memcpy(keys, saved_, sizeof keys);
+        keys[VK_CONTROL] |= 0x80;
+        THROW_IF_WIN32_BOOL_FALSE(SetKeyboardState(keys));
+    }
+    ~HeldControl() { SetKeyboardState(saved_); }
+    HeldControl(const HeldControl&) = delete;
+    HeldControl& operator=(const HeldControl&) = delete;
+private:
+    BYTE saved_[256]{};
+};
+std::filesystem::path writeTemp(std::string_view name, std::string_view extension, std::string_view content) {
+    const auto path = std::filesystem::temp_directory_path() / std::format("eve-{}-{}-{}{}", name, GetCurrentProcessId(), GetTickCount64(), extension);
+    std::ofstream out(path, std::ios::binary);
+    out.write(content.data(), static_cast<std::streamsize>(content.size()));
+    out.close();
+    THROW_HR_IF(E_FAIL, !out);
+    return path;
+}
+// Links and Ctrl+C on a Preview pane, driven by real mouse and key messages. A link opens when the button goes down and up
+// on the same safe address; the text of a document is copied, and a preview without text leaves the key to the host.
+void links(HMODULE dll) {
+    const auto getClass = entry<GetClass>(dll, "DllGetClassObject");
+    const auto markdown = writeTemp("links", ".md",
+        "# Links\n\n[Example](https://example.com/page) and [Mail](mailto:team@example.com)\n\n"
+        "[Script](javascript:alert(1)) [Local](file:///C:/Windows/System32/calc.exe)\n\nPlain words without any link.\n");
+    const auto listing = makeListing(4);
+    auto cleanup = wil::scope_exit([&] {
+        std::error_code ignored;
+        std::filesystem::remove(markdown, ignored);
+        std::filesystem::remove(listing, ignored);
+    });
+    wil::unique_hwnd parent(CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 400, 400, nullptr, nullptr, nullptr, nullptr));
+    THROW_LAST_ERROR_IF(!parent);
+    const RECT rect{0, 0, 400, 400};
+    wil::com_ptr<Spy> spy;
+    spy.attach(new Spy);
+
+    // Where the pane puts the links: the handler draws the same page from the same file at the pane's size and DPI.
+    const auto geometry = [&](const std::filesystem::path& file) {
+        auto input = IByteStream::fromFile(file.c_str());
+        if (!input) THROW_HR(input.error().hr);
+        auto doc = HandlerRegistry{}.open(file.extension().string(), std::move(*input));
+        if (!doc) THROW_HR(doc.error().hr);
+        doc->view = {400, 400, GetDpiForWindow(parent.get())};
+        auto page = doc->handler->render_preview_page(*doc, 400, 0);
+        if (!page) THROW_HR(page.error().hr);
+        return std::move(page->links);
+    };
+    const auto pane = [&](const std::filesystem::path& file, HWND& child) {
+        auto input = IByteStream::fromFile(file.c_str());
+        if (!input) THROW_HR(input.error().hr);
+        auto stream = (*input)->rewind();
+        auto preview = create(getClass, __uuidof(shell::Preview), stream.get()).query<IPreviewHandler>();
+        THROW_IF_FAILED(preview.query<IObjectWithSite>()->SetSite(static_cast<IServiceProvider*>(spy.get())));
+        THROW_IF_FAILED(preview->SetWindow(parent.get(), &rect));
+        THROW_IF_FAILED(preview->DoPreview());
+        THROW_IF_FAILED(preview.query<IOleWindow>()->GetWindow(&child));
+        return preview;
+    };
+
+    const auto areas = geometry(markdown);
+    const auto find = [&](std::wstring_view target) {
+        const auto at = std::ranges::find(areas, target, &PreviewLink::target);
+        THROW_HR_IF(E_FAIL, at == areas.end());
+        return POINT{(at->area.left + at->area.right) / 2, (at->area.top + at->area.bottom) / 2};
+    };
+    // Only the two safe addresses are links at all: the script and file addresses leave no area to click.
+    THROW_HR_IF(E_FAIL, areas.size() != 2);
+    const POINT example = find(L"https://example.com/page"), mail = find(L"mailto:team@example.com");
+    const POINT blank{380, 380};
+
+    HWND child{};
+    auto preview = pane(markdown, child);
+    const auto click = [&](POINT down, POINT up) {
+        SendMessageW(child, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(down.x, down.y));
+        const bool captured = GetCapture() == child;
+        SendMessageW(child, WM_LBUTTONUP, 0, MAKELPARAM(up.x, up.y));
+        THROW_HR_IF(E_FAIL, GetCapture() == child);
+        return captured;
+    };
+    THROW_HR_IF(E_FAIL, !click(example, example));   // a link press holds the mouse until the button is released
+    THROW_HR_IF(E_FAIL, spy->opened != std::vector<std::wstring>{L"https://example.com/page"});
+    THROW_HR_IF(E_FAIL, !click(mail, mail) || spy->opened.size() != 2 || spy->opened[1] != L"mailto:team@example.com");
+    spy->opened.clear();
+    click(example, mail);     // released over another link
+    click(example, blank);    // released over nothing
+    click(blank, example);    // pressed over nothing
+    THROW_HR_IF(E_FAIL, click(blank, blank));
+    THROW_HR_IF(E_FAIL, !spy->opened.empty());
+
+    // Ctrl+C copies the whole text with Windows line ends; without Ctrl the key is not ours.
+    constexpr auto text = L"Links\r\n\r\nExample and Mail\r\n\r\nScript Local\r\n\r\nPlain words without any link.";
+    SendMessageW(child, WM_KEYDOWN, 'C', 0);
+    THROW_HR_IF(E_FAIL, !spy->copied.empty());
+    {
+        const HeldControl control;
+        SendMessageW(child, WM_KEYDOWN, 'C', 0);
+        THROW_HR_IF(E_FAIL, spy->copied != std::vector<std::wstring>{text});
+        MSG message{child, WM_KEYDOWN, 'C', 0};
+        ::SetFocus(nullptr);
+        THROW_HR_IF(E_FAIL, preview->TranslateAccelerator(&message) != S_FALSE || spy->copied.size() != 1);   // focus is elsewhere
+        if (SUCCEEDED(preview->SetFocus()) && GetFocus() == child)
+            THROW_HR_IF(E_FAIL, preview->TranslateAccelerator(&message) != S_OK || spy->copied.size() != 2);
+    }
+    THROW_IF_FAILED(preview->Unload());
+    THROW_HR_IF(E_FAIL, IsWindow(child) != FALSE);
+
+    // A listing has no text: the key stays with the host, which would copy the file.
+    spy->copied.clear();
+    preview = pane(listing, child);
+    {
+        const HeldControl control;
+        SendMessageW(child, WM_KEYDOWN, 'C', 0);
+        MSG message{child, WM_KEYDOWN, 'C', 0};
+        if (SUCCEEDED(preview->SetFocus()) && GetFocus() == child) THROW_HR_IF(E_FAIL, preview->TranslateAccelerator(&message) != S_FALSE);
+    }
+    THROW_HR_IF(E_FAIL, !spy->copied.empty());
+    THROW_IF_FAILED(preview->Unload());
 }
 // A folder is previewed from its shell item: the listing is drawn and scrolls like any other page, while a location
 // without a file system path and a configuration that switches folder previews off are both refused.
@@ -545,6 +704,8 @@ int wmain(int argc, wchar_t** argv) try {
     scrolling(dll.get(), shortListing, false);
     lifetime(dll.get());
     std::cout << "Preview pane: keys, wheel, scroll bar, resize and stream release OK\n";
+    links(dll.get());
+    std::cout << "Preview pane: links open on a full click of a safe address, Ctrl+C copies the text OK\n";
     folders(dll.get());
     std::cout << "Folder preview: shell item, listing, scrolling, empty folder and switch-off OK\n";
     registration(dll.get(), argv[3]);

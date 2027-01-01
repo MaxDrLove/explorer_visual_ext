@@ -39,6 +39,11 @@ struct Decoration {
     float borderWidth{}, radius{};
     float top{}, bottom{};
 };
+// A hyperlink over text[start, start + length); `target` has already passed isOpenableLink().
+struct Link {
+    uint32_t start{}, length{};
+    std::wstring target;
+};
 struct Object {
     uint32_t position{};   // index of its U+FFFC in Ifc::text
     float width{}, height{};
@@ -51,6 +56,7 @@ struct Ifc {
     std::wstring text;
     std::vector<Run> runs;
     std::vector<Decoration> decorations;
+    std::vector<Link> links;
     std::vector<Object> objects;
     TextAlign align{TextAlign::left};
     bool rtl{}, wrap{true};
@@ -90,4 +96,12 @@ private:
 // Draws a shaped paragraph with its top-left corner at (x, y): decorations, then text. Returns the rectangle of every
 // inline object (in Ifc::objects order) so the caller can paint it.
 std::vector<D2D1_RECT_F> draw(Brushes& brushes, const Ifc& ifc, IDWriteTextLayout* layout, float x, float y);
+
+// The boxes covering every link of a laid-out paragraph, one per line of each link, relative to the paragraph's top-left
+// corner; at most `limit` in all.
+struct LinkBox {
+    size_t link{};   // index in Ifc::links
+    D2D1_RECT_F box{};
+};
+[[nodiscard]] std::vector<LinkBox> linkBoxes(const Ifc& ifc, IDWriteTextLayout* layout, size_t limit);
 }

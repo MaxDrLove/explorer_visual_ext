@@ -2,6 +2,7 @@
 #include "folder_page.h"
 #include "graphics.h"
 #include <shobjidl.h>
+#include <servprov.h>
 #include <thumbcache.h>
 #include <propkey.h>
 #include <propvarutil.h>
@@ -17,6 +18,28 @@ template<class... Args>
 void logf(std::format_string<Args...> text, Args&&... args) noexcept try {
     log(std::format(text, std::forward<Args>(args)...).c_str());
 } catch (...) {}
+
+// Puts `text` on the clipboard as Unicode text, replacing what was there. Another program may hold the clipboard for a
+// moment, so opening it is retried for about a fifth of a second.
+HRESULT putOnClipboard(HWND owner, const std::wstring& text) noexcept try {
+    const size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+    wil::unique_hglobal block(GlobalAlloc(GMEM_MOVEABLE, bytes));
+    RETURN_LAST_ERROR_IF(!block);
+    {
+        const wil::unique_hglobal_locked locked(block.get());
+        RETURN_LAST_ERROR_IF(!locked);
+        std::memcpy(locked.get(), text.c_str(), bytes);
+    }
+    for (int attempt = 0; !OpenClipboard(owner); ++attempt) {
+        if (attempt >= 10) RETURN_LAST_ERROR();
+        Sleep(20);
+    }
+    const auto close = wil::scope_exit([] { CloseClipboard(); });
+    RETURN_IF_WIN32_BOOL_FALSE(EmptyClipboard());
+    RETURN_LAST_ERROR_IF(!SetClipboardData(CF_UNICODETEXT, block.get()));
+    block.release();   // the clipboard owns the block now
+    return S_OK;
+} CATCH_RETURN()
 
 template<class First, class... Others>
 class Object : public First, public Others... {
@@ -141,6 +164,10 @@ protected:
         doc->view = view;
         return doc->handler->render_preview_page(*doc, side, at);
     }
+    Result<std::wstring> text() {
+        if (const auto hr = ensureDocument(); FAILED(hr)) return fail("The document cannot be opened", hr);
+        return doc->handler->extract_text(*doc);
+    }
     void release() noexcept { reset(); }
 };
 struct FolderSource : Object<IInitializeWithItem, IPreviewHandler, IOleWindow, IObjectWithSite> {
@@ -162,6 +189,7 @@ protected:
         if (!registry->folders) return fail("Folder previews are disabled in config.json", E_ACCESSDENIED);
         return folderPage(path_, registry->language, side, view, at);
     }
+    Result<std::wstring> text() { return fail("A folder listing has no text to copy", E_NOTIMPL); }
     void release() noexcept { path_.clear(); }
 private:
     std::wstring path_;
@@ -180,6 +208,8 @@ struct PreviewWindow : Source {
     Viewport shown;                       // pane size and DPI the current bitmap was rendered for
     int wheel{};                          // wheel delta not yet converted into rows
     bool dragging{};
+    std::vector<PreviewLink> links;       // hyperlinks of the current page, in the pixels of its bitmap
+    std::wstring pressed;                 // the link under the mouse button while it is held down
     ~PreviewWindow() noexcept override { Unload(); }
 
     // Pages of the handlers that do not use the pane's rectangle are squares, so the shorter side decides the resolution.
@@ -205,6 +235,59 @@ struct PreviewWindow : Source {
     [[nodiscard]] int thumbLength(int length) const noexcept {
         return std::clamp(static_cast<int>(double(length) * double(visible) / double(total)), std::min(24, length), length);
     }
+    // The link under a point of the window, if any. The bitmap is stretched over the window while a resize settles, so
+    // the point is mapped back into bitmap pixels first.
+    [[nodiscard]] const PreviewLink* linkAt(POINT point) const noexcept {
+        if (links.empty() || !image || !image->width || !image->height || !child) return nullptr;
+        RECT client{};
+        GetClientRect(child, &client);
+        const RECT area = destination(client);
+        const int width = area.right - area.left, height = area.bottom - area.top;
+        if (width <= 0 || height <= 0 || point.x < area.left || point.x >= area.right || point.y < area.top || point.y >= area.bottom)
+            return nullptr;
+        const POINT inBitmap{static_cast<LONG>(int64_t(point.x - area.left) * image->width / width),
+                             static_cast<LONG>(int64_t(point.y - area.top) * image->height / height)};
+        const auto hit = std::ranges::find_if(links, [&](const PreviewLink& link) { return PtInRect(&link.area, inBitmap) != FALSE; });
+        return hit == links.end() ? nullptr : &*hit;
+    }
+    // The pane's hooks for opening links and copying text: the site's own when it offers them (tests), else the system's.
+    [[nodiscard]] wil::com_ptr<IPreviewActions> actions() const noexcept try {
+        wil::com_ptr<IPreviewActions> found;
+        if (const auto services = site ? site.try_query<IServiceProvider>() : nullptr)
+            if (FAILED(services->QueryService(__uuidof(IPreviewActions), IID_PPV_ARGS(found.put())))) found.reset();
+        return found;
+    } catch (...) {
+        return nullptr;
+    }
+    void open(const std::wstring& target) const noexcept {
+        // The handlers only hand out safe addresses; this is the second check, at the point of use.
+        if (!isOpenableLink(target)) return;
+        const auto hook = actions();
+        const HRESULT hr = hook ? hook->OpenLink(target.c_str()) : launchUri(target.c_str());
+        if (FAILED(hr)) logf("Opening a link failed ({:#010x})", static_cast<unsigned>(hr));
+    }
+    // Ctrl+C: the document's text goes to the clipboard. False when there is nothing to copy (an image, a folder, a
+    // document only partly shown), so the host can still treat the key as its own.
+    bool copy() noexcept try {
+        if (!this->loaded()) return false;
+        auto text = this->text();
+        if (!text) {
+            log(text.error().message.c_str());
+            return false;
+        }
+        std::erase(*text, L'\0');   // a NUL would end the text for most programs that paste it
+        if (text->empty()) return false;
+        const auto hook = actions();
+        const HRESULT hr = hook ? hook->CopyText(text->c_str()) : putOnClipboard(child, *text);
+        if (FAILED(hr)) {
+            logf("Copying failed ({:#010x})", static_cast<unsigned>(hr));
+            return false;
+        }
+        return true;
+    } catch (...) {
+        log("Copying failed");
+        return false;
+    }
     HRESULT render(size_t at) {
         const auto target = wanted();
         const auto now = view();
@@ -215,6 +298,7 @@ struct PreviewWindow : Source {
         first = page->first;
         visible = page->visible;
         total = page->total;
+        links = std::move(page->links);
         image.emplace(std::move(page->bitmap));
         return S_OK;
     }
@@ -232,6 +316,7 @@ struct PreviewWindow : Source {
         scrollTo(static_cast<size_t>(target));
     }
     bool key(WPARAM code) noexcept {
+        if (code == 'C' && (GetKeyState(VK_CONTROL) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000)) return copy();
         if (!scrollable()) return false;
         const long long page = std::max<long long>(1, static_cast<long long>(visible) - 1);
         switch (code) {
@@ -351,27 +436,49 @@ struct PreviewWindow : Source {
             return 0;
         case WM_LBUTTONDOWN:
             ::SetFocus(hwnd);
-            if (self->scrollable()) {
+            {
                 RECT client{};
                 GetClientRect(hwnd, &client);
                 const auto area = self->destination(client);
-                const int x = GET_X_LPARAM(l), y = GET_Y_LPARAM(l);
-                if (x >= area.right - gutter && x < area.right && y >= area.top && y < area.bottom) {
+                const POINT at{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+                if (self->scrollable() && at.x >= area.right - gutter && at.x < area.right && at.y >= area.top && at.y < area.bottom) {
                     self->dragging = true;
                     SetCapture(hwnd);
-                    self->drag(y);
+                    self->drag(at.y);
+                } else if (const auto* link = self->linkAt(at)) {
+                    // Like a browser link, it opens when the button is released over the same link.
+                    self->pressed = link->target;
+                    SetCapture(hwnd);
                 }
             }
             return 0;
+        case WM_SETCURSOR:
+            if (LOWORD(l) == HTCLIENT && !self->dragging) {
+                POINT at{};
+                if (GetCursorPos(&at) && ScreenToClient(hwnd, &at) && self->linkAt(at)) {
+                    SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                    return TRUE;
+                }
+            }
+            break;
         case WM_MOUSEMOVE:
             if (self->dragging) self->drag(GET_Y_LPARAM(l));
             break;
-        case WM_LBUTTONUP:
-            if (self->dragging) ReleaseCapture();
+        case WM_LBUTTONUP: {
+            const bool captured = self->dragging || !self->pressed.empty();
+            const std::wstring target = std::move(self->pressed);
+            self->pressed.clear();
             self->dragging = false;
+            if (captured) ReleaseCapture();
+            if (!target.empty()) {
+                const auto* link = self->linkAt({GET_X_LPARAM(l), GET_Y_LPARAM(l)});
+                if (link && link->target == target) self->open(target);
+            }
             return 0;
+        }
         case WM_CAPTURECHANGED:
             self->dragging = false;
+            self->pressed.clear();
             break;
         case WM_TIMER:
             if (w == resizeTimer) {
@@ -452,6 +559,8 @@ struct PreviewWindow : Source {
             child = nullptr;
         }
         image.reset();
+        links.clear();
+        pressed.clear();
         first = visible = total = 0;
         side = 0;
         shown = {};

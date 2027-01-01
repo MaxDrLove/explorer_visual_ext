@@ -65,11 +65,12 @@ foreach(module ${MODULE_FILES})
   include("${module}")
 endforeach()
 
-add_library(explorer_visual_ext SHARED src/shell/server.cpp src/shell/registration.cpp
+add_library(explorer_visual_ext SHARED src/shell/server.cpp src/shell/launcher.cpp src/shell/registration.cpp
   src/shell/explorer_visual_ext.def)
-target_link_libraries(explorer_visual_ext PRIVATE visual_core propsys shell32 comctl32 msimg32)
+target_link_libraries(explorer_visual_ext PRIVATE visual_core propsys shell32 comctl32 msimg32 runtimeobject)
 add_executable(eve-cli src/cli/main.cpp)
 target_include_directories(eve-cli SYSTEM PRIVATE "${json_SOURCE_DIR}/single_include")
+target_compile_definitions(eve-cli PRIVATE EVE_VERSION="${PROJECT_VERSION}")
 target_link_libraries(eve-cli PRIVATE visual_core)
 # The project version (and the license line) is stamped into both binaries as a VERSIONINFO resource.
 function(eve_version_resource target file_type extension description)
@@ -86,10 +87,14 @@ enable_testing()
 file(GLOB TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/t_*.cpp")
 add_executable(visual_core_tests tests/test_main.cpp ${TEST_SOURCES})
 target_link_libraries(visual_core_tests PRIVATE visual_core miniz)
-add_test(NAME visual_core_tests COMMAND visual_core_tests)
+# The ~1,800 core tests are split over separate processes (tests/test_main.cpp --shard), so ctest -j runs them side by side.
+set(EVE_TEST_SHARDS 6 CACHE STRING "Processes the core test suite is split over")
+foreach(shard RANGE 1 ${EVE_TEST_SHARDS})
+  add_test(NAME visual_core_tests_${shard}of${EVE_TEST_SHARDS} COMMAND visual_core_tests --shard ${shard}/${EVE_TEST_SHARDS})
+endforeach()
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/test-profile/ExplorerVisualExt/config.json"
   CONTENT "{ \"language\": \"fr\", \".rs\": false, \".md\": true }\n")
-add_test(NAME visual_cli_tests COMMAND "${CMAKE_COMMAND}" "-DCLI=$<TARGET_FILE:eve-cli>"
+add_test(NAME visual_cli_tests COMMAND "${CMAKE_COMMAND}" "-DCLI=$<TARGET_FILE:eve-cli>" "-DVERSION=${PROJECT_VERSION}"
   -P "${CMAKE_SOURCE_DIR}/tests/cli_tests.cmake")
 add_executable(visual_shell_tests tests/shell_tests.cpp)
 target_include_directories(visual_shell_tests PRIVATE src/shell)
@@ -102,6 +107,14 @@ set_tests_properties(visual_shell_tests visual_cli_tests PROPERTIES
   ENVIRONMENT "LOCALAPPDATA=${CMAKE_BINARY_DIR}/test-profile")
 foreach(target visual_core explorer_visual_ext eve-cli visual_core_tests visual_shell_tests)
   target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus /Zc:preprocessor)
+endforeach()
+# Release binaries: Control Flow Guard on every indirect call, and the CET shadow-stack flag, in the two shipped binaries
+# and the library they share. Debug keeps the plain code so stepping stays simple.
+foreach(target visual_core explorer_visual_ext eve-cli)
+  target_compile_options(${target} PRIVATE "$<$<CONFIG:Release>:/guard:cf>")
+endforeach()
+foreach(target explorer_visual_ext eve-cli)
+  target_link_options(${target} PRIVATE "$<$<CONFIG:Release>:/GUARD:CF;/CETCOMPAT>")
 endforeach()
 install(TARGETS explorer_visual_ext eve-cli RUNTIME DESTINATION .)
 foreach(dep wil stb miniz)

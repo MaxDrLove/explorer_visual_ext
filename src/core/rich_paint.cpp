@@ -94,10 +94,13 @@ private:
     D2D1_MATRIX_3X2_F saved_{};
 };
 
+// Hyperlink areas collected for one page; a page with more than this is a link farm, and the rest stay inert.
+constexpr size_t kMaxLinks = 4096;
+
 class Painter {
 public:
-    Painter(const Page& page, ID2D1RenderTarget* target, float top, float bottom)
-        : page_(page), target_(target), brushes_(target), top_(top), bottom_(bottom), scale_(page.scale) {
+    Painter(const Page& page, ID2D1RenderTarget* target, float top, float bottom, std::vector<PreviewLink>* links)
+        : page_(page), target_(target), brushes_(target), links_(links), top_(top), bottom_(bottom), scale_(page.scale) {
         target_->GetFactory(factory_.put());
     }
 
@@ -266,6 +269,7 @@ private:
             const text::Shaped shaped = text::shape(paragraph.ifc, box.width);
             if (!shaped.layout) return;
             const auto objects = text::draw(brushes_, paragraph.ifc, shaped.layout.get(), x, y);
+            if (links_ && !paragraph.ifc.links.empty()) collectLinks(paragraph.ifc, shaped.layout.get(), x, y);
             const size_t count = std::min(objects.size(), paragraph.items.size());
             for (size_t i = 0; i < count; ++i) {
                 const Box* inner = paragraph.items[i].box.get();
@@ -283,6 +287,23 @@ private:
                 paint(*inner, left, top);
             }
         });
+    }
+
+    // The areas of a painted paragraph's links in the pixels of the bitmap: the target's current transform only scales
+    // and shifts, so two opposite corners are enough.
+    void collectLinks(const text::Ifc& ifc, IDWriteTextLayout* layout, float x, float y) {
+        if (links_->size() >= kMaxLinks) return;
+        D2D1_MATRIX_3X2_F m{};
+        target_->GetTransform(&m);
+        for (const auto& [index, box] : text::linkBoxes(ifc, layout, kMaxLinks - links_->size())) {
+            const float ax = (x + box.left) * m._11 + (y + box.top) * m._21 + m._31;
+            const float ay = (x + box.left) * m._12 + (y + box.top) * m._22 + m._32;
+            const float bx = (x + box.right) * m._11 + (y + box.bottom) * m._21 + m._31;
+            const float by = (x + box.right) * m._12 + (y + box.bottom) * m._22 + m._32;
+            links_->push_back({RECT{static_cast<LONG>(std::floor(std::min(ax, bx))), static_cast<LONG>(std::floor(std::min(ay, by))),
+                                    static_cast<LONG>(std::ceil(std::max(ax, bx))), static_cast<LONG>(std::ceil(std::max(ay, by)))},
+                               ifc.links[index].target});
+        }
     }
 
     [[nodiscard]] text::Ifc labelOf(const std::wstring& label, const Style& style, float size, Argb color) const {
@@ -638,6 +659,7 @@ private:
     const Page& page_;
     ID2D1RenderTarget* target_;
     text::Brushes brushes_;
+    std::vector<PreviewLink>* links_;
     wil::com_ptr<ID2D1Factory> factory_;
     wil::com_ptr<ID2D1StrokeStyle> strokes_[4];
     wil::com_ptr<ID2D1StrokeStyle> rounded_;
@@ -646,8 +668,10 @@ private:
 };
 }  // namespace
 
-void paintPage(const Page& page, ID2D1RenderTarget* target, float scrollY, float viewWidth, float viewHeight) {
+void paintPage(const Page& page, ID2D1RenderTarget* target, float scrollY, float viewWidth, float viewHeight,
+               std::vector<PreviewLink>* links) {
     if (!page.root || !target) return;
+    const size_t before = links ? links->size() : 0;
     try {
         target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         D2D1_MATRIX_3X2_F previous{};
@@ -656,12 +680,18 @@ void paintPage(const Page& page, ID2D1RenderTarget* target, float scrollY, float
         {
             Scope scope(target);
             scope.clip(D2D1::RectF(0.f, scrollY, viewWidth, scrollY + viewHeight));
-            Painter painter(page, target, scrollY, scrollY + viewHeight);
+            Painter painter(page, target, scrollY, scrollY + viewHeight, links);
             painter.paint(*page.root, page.root->x, page.root->y);
         }
         target->SetTransform(previous);
     } catch (...) {
         target->SetTransform(D2D1::IdentityMatrix());
     }
+    if (!links) return;
+    // Only what shows inside the bitmap can be clicked.
+    const RECT view{0, 0, static_cast<LONG>(std::ceil(viewWidth)), static_cast<LONG>(std::ceil(viewHeight))};
+    const auto outside = std::remove_if(links->begin() + static_cast<std::ptrdiff_t>(before), links->end(),
+                                        [&](PreviewLink& link) { return !IntersectRect(&link.area, &link.area, &view); });
+    links->erase(outside, links->end());
 }
 }

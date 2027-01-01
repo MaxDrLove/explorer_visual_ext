@@ -1,6 +1,8 @@
 #include "graphics.h"
 #include "folder_page.h"
 #include <atomic>
+#include <chrono>
+#include <cmath>
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
@@ -60,6 +62,8 @@ int help(Language ui, int code) {
     row(L"    --first N", L"Start the preview at row N");
     row(L"    --view WxH [--dpi N]", L"Draw the page for a pane of that size");
     row(L"icons <folder>", L"Write the file-type icons");
+    row(L"bench <file>... [--runs N]", L"Time the thumbnail and the preview of each file");
+    row(L"--version", L"Show the version");
     return code;
 }
 int writeIcons(const HandlerRegistry& registry, const wchar_t* directory, Language ui) {
@@ -101,6 +105,64 @@ int writeIcons(const HandlerRegistry& registry, const wchar_t* directory, Langua
     std::wcout << jobs.size() << L" -> " << directory << L'\n';
     return 0;
 }
+// What the Shell does for each new selection: read the file, parse it, draw it. One sample times exactly that.
+Result<double> sample(const HandlerRegistry& registry, const wchar_t* path, const std::string& extension, bool preview, UINT side) {
+    const auto start = std::chrono::steady_clock::now();
+    auto input = IByteStream::fromFile(path);
+    if (!input) return std::unexpected(input.error());
+    auto doc = registry.open(extension, std::move(*input));
+    if (!doc) return std::unexpected(doc.error());
+    auto bitmap = preview ? doc->handler->render_preview(*doc, side) : doc->handler->render_thumbnail(*doc, side);
+    if (!bitmap) return std::unexpected(bitmap.error());
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+}
+double nearestRank(const std::vector<double>& sorted, double fraction) {
+    const auto rank = static_cast<size_t>(std::ceil(fraction * static_cast<double>(sorted.size())));
+    return sorted[std::clamp<size_t>(rank, 1, sorted.size()) - 1];
+}
+// Times a 256 px thumbnail and a 1024 px preview of every file in this one process. The first sample carries the
+// process's one-time costs (fonts, Direct2D, the decoders); the others are what a running Explorer sees.
+int bench(const HandlerRegistry& registry, std::span<wchar_t* const> files, unsigned runs, Language ui) {
+    const auto line = [](std::wstring_view file, std::wstring_view handler, std::wstring_view output, std::wstring_view first,
+                         std::wstring_view median, std::wstring_view high, std::wstring_view worst) {
+        std::wcout << std::format(L"{:<28.28} {:<20.20} {:<10} {:>9} {:>9} {:>9} {:>9}\n", file, handler, output, first, median, high, worst);
+    };
+    line(L"file", L"handler", L"output", L"first ms", L"p50 ms", L"p95 ms", L"max ms");
+    int status = 0;
+    for (const wchar_t* path : files) {
+        const auto extension = HandlerRegistry::extensionOf(path);
+        const auto* handler = registry.lookup(extension);
+        const auto name = std::filesystem::path(path).filename().wstring();
+        if (!handler) {
+            std::wcerr << name << L": ";
+            status = error(ui, {E_INVALIDARG, "Unsupported, blocked or disabled extension"});
+            continue;
+        }
+        const auto handlerName = wide(handler->name());
+        for (const bool preview : {false, true}) {
+            std::vector<double> times;
+            for (unsigned i = 0; i < runs; ++i) {
+                auto elapsed = sample(registry, path, extension, preview, preview ? 1024u : 256u);
+                if (!elapsed) {
+                    std::wcerr << name << L": ";
+                    status = error(ui, elapsed.error());
+                    times.clear();
+                    break;
+                }
+                times.push_back(*elapsed);
+            }
+            if (times.empty()) break;
+            const auto number = [](double value) { return std::format(L"{:.2f}", value); };
+            std::vector<double> warm(times.begin() + 1, times.end());
+            std::ranges::sort(warm);
+            const std::wstring median = warm.empty() ? L"-" : number(nearestRank(warm, 0.5));
+            const std::wstring high = warm.empty() ? L"-" : number(nearestRank(warm, 0.95));
+            const std::wstring worst = warm.empty() ? L"-" : number(warm.back());
+            line(name, handlerName, preview ? L"preview" : L"thumbnail", number(times.front()), median, high, worst);
+        }
+    }
+    return status;
+}
 void list(const HandlerRegistry& registry, bool json, bool status) {
     const auto ui = registry.language;
     nlohmann::json handlers = nlohmann::json::object();
@@ -129,7 +191,8 @@ void list(const HandlerRegistry& registry, bool json, bool status) {
         return;
     }
     if (status) {
-        std::wcout << ui.text(L"Windows display language") << L": " << Language{}.locale() << L'\n'
+        std::wcout << ui.text(L"Version") << L": " << wide(EVE_VERSION) << L'\n'
+                   << ui.text(L"Windows display language") << L": " << Language{}.locale() << L'\n'
                    << ui.text(L"Interface language") << L": " << (ui.french() ? L"fr" : L"en") << L'\n'
                    << ui.text(L"Configuration") << L": " << appDirectory() << L"\\config.json\n"
                    << ui.text(L"Enabled") << L": " << active << L'\n'
@@ -159,6 +222,11 @@ int run(int argc, wchar_t** argv, Language& ui) {
         argv += 2;
     }
     const std::wstring_view command = argc > 1 ? argv[1] : L"";
+    // Answered before the configuration is read, so that a broken config.json never hides which build this is.
+    if (argc == 2 && (command == L"--version" || command == L"version")) {
+        std::wcout << L"eve-cli " << wide(EVE_VERSION) << L'\n';
+        return 0;
+    }
     const bool showHelp = argc == 2 && (command == L"help" || command == L"--help" || command == L"-h");
     auto registry = HandlerRegistry::configured();
     if (!registry) {
@@ -172,6 +240,20 @@ int run(int argc, wchar_t** argv, Language& ui) {
     if ((command == L"list-handlers" && (argc == 2 || json)) || (command == L"status" && argc == 2)) {
         list(*registry, json, command == L"status");
         return 0;
+    }
+    if (command == L"bench") {
+        unsigned runs = 20;
+        auto files = argc - 2;
+        if (files >= 2 && std::wstring_view(argv[argc - 2]) == L"--runs") {
+            wchar_t* stop{};
+            const auto count = wcstoul(argv[argc - 1], &stop, 10);
+            if (!*argv[argc - 1] || *stop || !count || count > 1000)
+                return error(ui, {E_INVALIDARG, "Expected a number of runs between 1 and 1000 after --runs"});
+            runs = count;
+            files -= 2;
+        }
+        if (files < 1) return help(ui, 2);
+        return bench(*registry, {argv + 2, static_cast<size_t>(files)}, runs, ui);
     }
     const bool preview = command == L"preview";
     // Trailing options of `preview`: `--first N` starts a scrollable preview at row N, `--view WxH` draws the page for a

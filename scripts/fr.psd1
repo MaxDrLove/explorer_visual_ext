@@ -7,6 +7,7 @@
     'Native blocklists disagree. Registration refused.' = "Les listes d’exclusion diffèrent. Inscription refusée."
     'Unexpected handler list.' = 'Liste de gestionnaires inattendue.'
     'Cannot generate the file-type icons.' = "Impossible de générer les icônes de types de fichiers."
+    'dist\{0} is missing. Run scripts\build.ps1 first.' = "dist\{0} est introuvable. Exécutez d’abord scripts\build.ps1."
     'Invalid handler descriptor.' = 'Descripteur de gestionnaire non valide.'
     'Forbidden file extension: {0}' = 'Extension de fichier interdite : {0}'
     'A different preview handler owns the CLSID.' = "Un autre gestionnaire d’aperçu utilise déjà ce CLSID."

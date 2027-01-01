@@ -134,6 +134,8 @@ struct BuildParams {
 // Sizes and positions every box for a page `width` px wide; sets Page::height.
 void layoutPage(Page& page, float width, const Deadline& deadline);
 // Draws the part of the page between scrollY and scrollY + viewHeight onto `target`, whose origin is the page's top-left
-// corner shifted by scrollY. The caller has already filled the background.
-void paintPage(const Page& page, ID2D1RenderTarget* target, float scrollY, float viewWidth, float viewHeight);
+// corner shifted by scrollY. The caller has already filled the background. With `links`, the visible hyperlinks are
+// appended to it as areas of the painted bitmap.
+void paintPage(const Page& page, ID2D1RenderTarget* target, float scrollY, float viewWidth, float viewHeight,
+               std::vector<PreviewLink>* links = nullptr);
 }

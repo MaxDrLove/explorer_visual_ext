@@ -12,8 +12,14 @@
 // those whose name contains argv[1]) and reports every failure instead of stopping at the first.
 //   build\x64-debug\visual_core_tests.exe            run everything
 //   build\x64-debug\visual_core_tests.exe archive    run the tests whose name contains "archive"
+//   build\x64-debug\visual_core_tests.exe --shard 2/4 --times    the second quarter of the tests, with timings
+//   EVE_FUZZ_SEED=9 EVE_FUZZ_ROUNDS=500 build\x64-debug\visual_core_tests.exe robust    a longer, different fuzz campaign
 #define CHECK(condition) do { if (!(condition)) throw std::runtime_error( \
     std::format("{}:{}: {}", __FILE__, __LINE__, #condition)); } while (false)
+// CHECK_EQ(actual, expected) is CHECK(actual == expected) that reports both values when it fails.
+#define CHECK_EQ(actual, expected) do { const auto& actual_ = (actual); const auto& expected_ = (expected); \
+    if (!(actual_ == expected_)) throw std::runtime_error(std::format("{}:{}: {}\n    actual:   {}\n    expected: {}", \
+        __FILE__, __LINE__, #actual, tests::show(actual_), tests::show(expected_))); } while (false)
 
 namespace tests {
 using Fn = void (*)();
@@ -24,6 +30,33 @@ inline std::vector<std::pair<std::string_view, Fn>>& all() {
 struct Registrar {
     Registrar(std::string_view name, Fn fn) { all().emplace_back(name, fn); }
 };
+// A value as one readable line: text with its control characters and non-ASCII letters escaped.
+inline std::string show(std::wstring_view text) {
+    std::string out = "\"";
+    for (const wchar_t c : text) {
+        if (c == L'\r') out += "\\r";
+        else if (c == L'\n') out += "\\n";
+        else if (c == L'\t') out += "\\t";
+        else if (c == L'"' || c == L'\\') out += std::format("\\{}", static_cast<char>(c));
+        else if (c >= 0x20 && c < 0x7f) out += static_cast<char>(c);
+        else out += std::format("\\u{:04X}", static_cast<unsigned>(c));
+    }
+    return out + '"';
+}
+inline std::string show(std::string_view text) {
+    std::string out = "\"";
+    for (const char c : text) {
+        if (c == '\r') out += "\\r";
+        else if (c == '\n') out += "\\n";
+        else if (c == '\t') out += "\\t";
+        else if (c == '"' || c == '\\') out += std::format("\\{}", c);
+        else if (static_cast<unsigned char>(c) >= 0x20 && static_cast<unsigned char>(c) < 0x7f) out += c;
+        else out += std::format("\\x{:02X}", static_cast<unsigned char>(c));
+    }
+    return out + '"';
+}
+template<class T> requires (!std::convertible_to<const T&, std::string_view> && std::formattable<T, char>)
+std::string show(const T& value) { return std::format("{}", value); }
 }
 #define EVE_TEST(name) static void name(); static const tests::Registrar name##_registrar{#name, name}; static void name()
 
@@ -230,8 +263,22 @@ inline Buffer solidJpeg(UINT w, UINT h, BYTE gray = 90) {
 
 // ---- Robustness -----------------------------------------------------------------------------------------------
 // Feeds mutated copies of `sample` (truncations, random bytes, damaged headers) through the whole handler pipeline.
-// Failing is fine; crashing, hanging (> 3 s per case) or running out of memory is not.
+// Failing is fine; crashing, hanging (> 3 s per case) or running out of memory is not. The fixed seeds make the default
+// run repeatable; EVE_FUZZ_SEED=<n> shifts every seed and EVE_FUZZ_ROUNDS=<n> raises every round count, for a longer or
+// different campaign. A hang names the seed and the round, so the case can be replayed with the same two variables.
+inline uint32_t fuzzSetting(const wchar_t* name) {
+    wchar_t text[16]{};
+    const DWORD length = GetEnvironmentVariableW(name, text, ARRAYSIZE(text));
+    if (!length || length >= ARRAYSIZE(text)) return 0;
+    wchar_t* stop{};
+    const auto value = wcstoul(text, &stop, 10);
+    return *stop ? 0u : static_cast<uint32_t>(value);
+}
 inline void fuzz(std::string_view ext, Bytes sample, int rounds = 48, uint32_t seed = 7) {
+    static const uint32_t shift = fuzzSetting(L"EVE_FUZZ_SEED");
+    static const uint32_t extra = fuzzSetting(L"EVE_FUZZ_ROUNDS");
+    seed += shift * 2654435761u;
+    rounds = std::max(rounds, static_cast<int>(std::min<uint32_t>(extra, 1'000'000)));
     std::mt19937 rng(seed);
     for (int i = 0; i < rounds; ++i) {
         Buffer mutated(sample.begin(), sample.end());
@@ -259,7 +306,8 @@ inline void fuzz(std::string_view ext, Bytes sample, int rounds = 48, uint32_t s
         } catch (const std::exception&) {
             // Handlers may surface wil::ResultException; the Shell server converts it into an HRESULT.
         }
-        CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(3));
+        if (std::chrono::steady_clock::now() - start >= std::chrono::seconds(3))
+            throw std::runtime_error(std::format("{}:{}: fuzz({}) round {} of seed {} took over 3 s", __FILE__, __LINE__, ext, i, seed));
     }
 }
 }

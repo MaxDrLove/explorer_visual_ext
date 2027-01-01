@@ -71,11 +71,20 @@ struct Bitmap {
     UINT width, height;
     BYTE* bits;
 };
+// A clickable area of a preview page: `area` in bitmap pixels, `target` an http, https or mailto address.
+struct PreviewLink {
+    RECT area;
+    std::wstring target;
+};
 // One screenful of a scrollable preview. `total == 0` means the content fits or cannot scroll.
 struct PreviewPage {
     Bitmap bitmap;
     size_t first{}, visible{}, total{};
+    std::vector<PreviewLink> links{};   // the links on the page; only the rich document previews have any
 };
+// Only http, https and mailto addresses (at most 2048 characters, no blanks or control characters) are ever opened
+// from a preview; anything else in a document is shown but inert.
+[[nodiscard]] bool isOpenableLink(std::wstring_view url) noexcept;
 struct IFormatHandler;
 // Colour scheme of the drawn pages. The default is a white, professional light page; `automatic` follows Windows' app
 // theme and `dark` forces the dark palette. Set from config.json ("theme") by HandlerRegistry::configured().
@@ -132,6 +141,11 @@ struct IFormatHandler {
         return PreviewPage{std::move(*bitmap)};
     }
     [[nodiscard]] virtual Result<Properties> read_properties(const Document&) const = 0;
+    // The text the Preview pane puts on the clipboard for Ctrl+C: the whole document as plain text. Formats without
+    // text, and documents the preview only shows the start of, fail instead of copying a part.
+    [[nodiscard]] virtual Result<std::wstring> extract_text(const Document&) const {
+        return fail("This preview has no text to copy", E_NOTIMPL);
+    }
 };
 const IFormatHandler& vectorSvg();
 const IFormatHandler& rasterExt();

@@ -601,6 +601,12 @@ private:
             decoration.bottom = std::max(0.f, pxOf(style.padding[2]) * s) + (drawsBorder(style, 2) ? style.borderWidth[2] * s : 0.f);
             ifc.decorations.push_back(decoration);
         }
+        if (tag == "a" && end > start && !style.hidden) {
+            if (const std::wstring* href = node.attribute("href")) {
+                std::wstring target(trim(*href));
+                if (isOpenableLink(target)) ifc.links.push_back({start, end - start, std::move(target)});
+            }
+        }
         if (marginRight > 0) addSpacer(frame, marginRight, true, false, style);
     }
 

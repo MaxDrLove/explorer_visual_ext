@@ -66,6 +66,22 @@ class CodeTextHandler final : public IFormatHandler {
     Result<PreviewPage> render_preview_page(const Document& doc, UINT side, size_t first) const override {
         return guarded([&] { return draw(doc, side, first, true); });
     }
+    Result<std::wstring> extract_text(const Document& doc) const override {
+        return guarded([&]() -> Result<std::wstring> {
+            auto model = load(doc, true);
+            if (!model) return std::unexpected(model.error());
+            const Model& text = **model;
+            if (text.truncated) return fail("Only the start of this file is shown", HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE));
+            std::wstring out;
+            out.reserve(text.text.size() + text.lines.size());
+            for (size_t i = 0; i < text.lines.size(); ++i) {
+                if (i) out += L"\r\n";
+                out += text.line(i);
+            }
+            std::erase(out, L'\0');   // a NUL would end the text for most programs that paste it
+            return out;
+        });
+    }
     Result<Properties> read_properties(const Document& doc) const override {
         return guarded([&]() -> Result<Properties> {
             auto model = load(doc, true);

@@ -31,6 +31,7 @@ constexpr auto kBudget = 400ms;    // wall-clock budget of building and of layin
 constexpr auto kBudget = 3000ms;
 #endif
 constexpr float kLane = 14;        // px (at 96 dpi) left free at the right edge for the shell's overlay scroll bar
+constexpr size_t kCopyChars = 4 * MiB;   // the most text Ctrl+C puts on the clipboard
 
 struct Summary {
     size_t headings{}, links{}, images{}, words{};
@@ -307,11 +308,12 @@ Result<PreviewPage> previewPage(const Document& doc, UINT side, size_t first) {
 
     Canvas canvas(g.width, g.height);
     canvas.fill(D2D1::RectF(0, 0, viewWidth, viewHeight), laid->page.canvas & 0x00FFFFFF);
-    paintPage(laid->page, canvas.target.get(), offset, viewWidth, viewHeight);
+    std::vector<PreviewLink> links;
+    paintPage(laid->page, canvas.target.get(), offset, viewWidth, viewHeight, &links);
     drawNote(canvas.target.get(), *laid, offset, viewHeight);
     Bitmap bitmap = canvas.finish();
     extendEdge(bitmap, static_cast<UINT>(std::lround(g.layoutWidth)));
-    return PreviewPage{std::move(bitmap), first, visible, total};
+    return PreviewPage{.bitmap = std::move(bitmap), .first = first, .visible = visible, .total = total, .links = std::move(links)};
 }
 
 // The top of the page on a square sheet about 2.5 times the thumbnail's side, scaled down.
@@ -399,6 +401,19 @@ class RichDocumentHandler final : public IFormatHandler {
     }
     Result<Properties> read_properties(const Document& doc) const override {
         return guarded([&] { return properties(doc); });
+    }
+    Result<std::wstring> extract_text(const Document& doc) const override {
+        return guarded([&]() -> Result<std::wstring> {
+            auto model = modelOf(doc);
+            if (!model) return std::unexpected(model.error());
+            Model& m = **model;
+            std::scoped_lock lock(m.mutex);
+            if (m.tree.truncated) return fail("Only the start of this document is shown", HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE));
+            bool cut = false;
+            auto text = plainText(*m.tree.root, kCopyChars, cut);
+            if (cut) return fail("This document has too much text to copy", HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE));
+            return text;
+        });
     }
 };
 }

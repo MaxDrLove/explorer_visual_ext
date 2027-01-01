@@ -90,6 +90,24 @@ if(NOT folders)
   message(FATAL_ERROR "The manifest must say that folder previews are enabled")
 endif()
 
+# --version is answered before config.json is read, in any language, and status reports the same build.
+string(REPLACE "." "\\." versionPattern "${VERSION}")
+cli(0 "^eve-cli ${versionPattern}$" --version)
+cli(0 "^eve-cli ${versionPattern}$" --lang fr version)
+cli(0 "Version: ${versionPattern}" --lang en status)
+
+# bench times each file in one process: the first sample apart, then the median, 95th percentile and worst of the rest.
+cli(0 "file +handler +output +first ms +p50 ms +p95 ms +max ms" --lang en bench "${input}" --runs 3)
+cli(0 "CMakePresets\\.json +CodeTextHandler +thumbnail +[0-9]+\\.[0-9][0-9] +[0-9]+\\.[0-9][0-9] +[0-9]+\\.[0-9][0-9] +[0-9]+\\.[0-9][0-9]" bench "${input}" --runs 3)
+cli(0 "CodeTextHandler +preview +[0-9]+\\.[0-9][0-9] +[0-9]+\\.[0-9][0-9] +[0-9]+\\.[0-9][0-9] +[0-9]+\\.[0-9][0-9]$" bench "${input}" --runs 3)
+cli(0 "preview +[0-9]+\\.[0-9][0-9] +- +- +-$" bench "${input}" --runs 1)
+cli(1 "excluded\\.jpg: .*interdite" bench "${input}" excluded.jpg --runs 1)
+cli(1 "--runs" bench "${input}" --runs 0)
+cli(1 "--runs" bench "${input}" --runs 1001)
+cli(1 "--runs" bench "${input}" --runs many)
+cli(2 "bench <file>" bench)
+cli(2 "bench <file>" bench --runs 5)
+
 set(manifest "${CMAKE_CURRENT_BINARY_DIR}/test-profile/app.webmanifest")
 file(WRITE "${manifest}" "{\"name\": \"Demo\", \"display\": \"standalone\"}\n")
 cli(0 "Gestionnaire: CodeTextHandler" info "${manifest}")

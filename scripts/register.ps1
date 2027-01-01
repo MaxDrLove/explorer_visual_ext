@@ -2,6 +2,9 @@
 param()
 . "$PSScriptRoot\shell.ps1"
 
+# Checked first: list-handlers below runs dist\eve-cli.exe.
+$folder = Get-InstallFolder
+$server = Join-Path $folder 'explorer_visual_ext.dll'
 $kWindowsNativeBlocklist = @(
     '.jpg','.jpeg','.png','.bmp','.dib','.gif','.tif','.tiff','.webp','.jxr','.wdp','.hdp',
     '.pdf','.xps','.oxps','.mht','.mhtml','.xml','.log',
@@ -29,13 +32,14 @@ foreach ($entry in $previewEntries) {
     $old = Get-PreviewEntry $entry
     if ($null -ne $old -and $old -ne $entry.Label) { throw (Get-Message 'A different preview handler owns the CLSID.') }
 }
-$action = (Get-Message 'Register {0} and stop the preview hosts that loaded it') -f $dll
+$action = (Get-Message 'Register {0} and stop the preview hosts that loaded it') -f $server
 if ($PSCmdlet.ShouldProcess('HKCU\Software\Classes', $action)) {
+    Copy-Build $folder
     # Labeled type icons for extensions Windows shows as a blank page; registration only uses the files that exist.
-    $icons = Join-Path $dist 'icons'
-    & (Join-Path $dist 'eve-cli.exe') icons $icons | Out-Null
+    $cli = Join-Path $folder 'eve-cli.exe'
+    & $cli icons (Join-Path $folder 'icons') | Out-Null
     if ($LASTEXITCODE) { throw (Get-Message 'Cannot generate the file-type icons.') }
-    $stopped = Invoke-ShellRegistration $true
+    $stopped = Invoke-ShellRegistration $true $server
     # Without its entry in the list Explorer shows the thumbnail instead of the preview.
     if ($PSCmdlet.ShouldProcess($previewList, (Get-Message 'Add per-user preview list entry'))) {
         foreach ($entry in $previewEntries) {
@@ -45,6 +49,8 @@ if ($PSCmdlet.ShouldProcess('HKCU\Software\Classes', $action)) {
         }
     }
     Update-Shell
+    # The entries now point at this folder; the builds installed earlier can go.
+    Remove-OldBuilds $folder
     # Explorer keeps the preview host window it made for each folder window and does not replace it when that host dies.
     if ($stopped) { Write-Warning (Get-Message 'Close and reopen the Explorer windows that were showing previews: their preview host was stopped.') }
 }

@@ -428,4 +428,21 @@ std::vector<D2D1_RECT_F> draw(Brushes& brushes, const Ifc& ifc, IDWriteTextLayou
     }
     return objects;
 }
+
+std::vector<LinkBox> linkBoxes(const Ifc& ifc, IDWriteTextLayout* layout, size_t limit) {
+    std::vector<LinkBox> boxes;
+    LineTable table;
+    if (!layout || ifc.links.empty() || !table.load(layout)) return boxes;
+    const auto length = static_cast<uint32_t>(ifc.text.size());
+    for (size_t i = 0; i < ifc.links.size(); ++i) {
+        const Link& link = ifc.links[i];
+        if (link.length == 0 || link.start >= length) continue;
+        for (const Span& span : lineSpans(layout, table, link.start, std::min(link.length, length - link.start))) {
+            if (boxes.size() >= limit) return boxes;
+            const float top = table.tops[span.line];
+            boxes.push_back({i, {span.left, top, span.right, top + table.lines[span.line].height}});
+        }
+    }
+    return boxes;
+}
 }
