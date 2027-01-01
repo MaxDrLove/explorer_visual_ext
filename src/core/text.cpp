@@ -36,7 +36,7 @@ class CodeTextHandler final : public IFormatHandler {
             ".xaml",".csproj",".vbproj",".fsproj",".vcxproj",".props",".targets",".resx",".xsd",".xsl",".xslt",
             ".plist",".rss",".atom",
             ".cfg",".conf",".properties",".editorconfig",".gitignore",".gitattributes",".gitmodules",
-            ".dockerignore",".npmrc",".envrc",".reg",".desktop",".ics",
+            ".dockerignore",".npmrc",".envrc",".reg",".desktop",".ics",".rdp",
             ".tf",".tfvars",".hcl",".nix",".gradle",".mk",".dockerfile",
             ".cxx",".hh",".hxx",".inl",".ipp",".ino",".kt",".kts",".swift",".scala",".sbt",".dart",".groovy",
             ".rb",".rbw",".ru",".rake",".gemspec",".podspec",".rbi",".jbuilder",".thor",".erb",".php",".pl",".pm",".lua",".r",".jl",".hs",".ex",".exs",".erl",".hrl",

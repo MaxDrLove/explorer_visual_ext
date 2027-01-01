@@ -6,7 +6,7 @@
 
 namespace eve::syntax {
 enum class Flavor : uint8_t {
-    plain, code, yaml, ini, markdown, markup, css, diff, subtitle, batch, org, rst, adoc, latex, bibtex
+    plain, code, yaml, ini, markdown, markup, css, diff, subtitle, batch, org, rst, adoc, latex, bibtex, rdp
 };
 struct Grammar {
     Flavor flavor = Flavor::code;
@@ -643,6 +643,7 @@ const std::vector<Entry>& table() {
             add(L" .bib ", flavored(Flavor::bibtex));
             g = flavored(Flavor::ini);
             add(L" .ics ", g);
+            add(L" .rdp ", flavored(Flavor::rdp));
         }
         return v;
     }();
@@ -1042,6 +1043,28 @@ void Lexer::ini(View s, std::vector<Span>& out) {
         if (end > i) { emit(out, i, end, Kind::property); from = eq + 1; }
     }
     code(s, from, out);
+}
+
+// Remote Desktop connection files: `name:type:value`, where the type is s (text), i (integer) or b (binary, in hex).
+void Lexer::rdp(View s, std::vector<Span>& out) {
+    const auto i = skip(s, 0);
+    if (i >= s.size()) return;
+    const auto first = s.find(L':', i);
+    if (first == npos) return;
+    auto end = first;
+    while (end > i && space(s[end - 1])) --end;
+    emit(out, i, end, Kind::property);
+    const auto second = s.find(L':', first + 1);
+    if (second != first + 2) {   // not `name:type:value`: the rest is still a value
+        emit(out, first + 1, s.size(), Kind::string);
+        return;
+    }
+    emit(out, first + 1, second, Kind::type);
+    switch (lowered(s[first + 1])) {
+    case L'i': emit(out, second + 1, s.size(), Kind::number); break;
+    case L'b': emit(out, second + 1, s.size(), Kind::comment); break;   // credentials and other opaque blobs
+    default: emit(out, second + 1, s.size(), Kind::string); break;
+    }
 }
 
 void Lexer::markdown(View s, View next, std::vector<Span>& out) {
@@ -2192,7 +2215,7 @@ bool Lexer::opens(View s, View next) const {
     const View n = next.substr(skip(next, 0));
     switch (g.flavor) {
     case Flavor::plain: case Flavor::yaml: case Flavor::ini: case Flavor::diff: case Flavor::subtitle:
-    case Flavor::batch:
+    case Flavor::batch: case Flavor::rdp:
         return false;
     case Flavor::code:
         if (g.assembly) return g.assembly == 1 && s.contains(L"/*");
@@ -2254,6 +2277,7 @@ void Lexer::line(View s, View next, std::vector<Span>& out) {
     }
     case Flavor::yaml: yaml(s, out); break;
     case Flavor::ini: ini(s, out); break;
+    case Flavor::rdp: rdp(s, out); break;
     case Flavor::markdown: markdown(s, next, out); break;
     case Flavor::markup: markup(s, out); break;
     case Flavor::css: css(s, out); break;

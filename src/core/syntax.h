@@ -35,6 +35,7 @@ class Lexer {
     void assembly(View s, std::vector<Span>& out);
     void yaml(View s, std::vector<Span>& out);
     void ini(View s, std::vector<Span>& out);
+    void rdp(View s, std::vector<Span>& out);
     void markdown(View s, View next, std::vector<Span>& out);
     void markup(View s, std::vector<Span>& out);
     void css(View s, std::vector<Span>& out);

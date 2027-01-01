@@ -176,11 +176,11 @@ public:
         ".webp",".jxr",".wdp",".hdp",".txt",".rtf",".pdf",".xps",".oxps",
         ".mht",".mhtml",".xml",".ini",".log",".ttf",".otf",".ttc",".fon"
     };
-    // Native archives (the preview pane lists their folders and files) and web pages (the preview pane renders them):
-    // thumbnails and icons stay Windows'.
+    // Native archives (the preview pane lists their folders and files), web pages (the preview pane renders them) and
+    // Remote Desktop connection files: thumbnails and icons stay Windows' (or the owning application's).
     static constexpr std::string_view kPreviewOnly[]{
         ".zip",".rar",".7z",".tar",".gz",".tgz",".bz2",".tbz2",".xz",".txz",".zst",".tzst",
-        ".cab",".iso",".lzh",".lha",".html",".htm"
+        ".cab",".iso",".lzh",".lha",".html",".htm",".rdp"
     };
     [[nodiscard]] static bool previewOnly(std::string_view extension);
     // Preview-pane handlers that are deliberately taken over from whatever Windows, Office or another product registers
