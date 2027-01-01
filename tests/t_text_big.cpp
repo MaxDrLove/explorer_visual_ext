@@ -340,6 +340,11 @@ EVE_TEST(text_checkpointed_lexing_equals_sequential_lexing) {
         {".kt", "val s = \"\"\"\nraw\n\"\"\"\n/* c\n*/\n"},
         {".ex", "@doc \"\"\"\nDocs\n\"\"\"\ndef f, do: 1\n# c\n"},
         {".s", ".text\n/* c\n*/ mov r0, #1 @ note\n.globl main\nmain:\n"},
+        {".reg", "Windows Registry Editor Version 5.00\r\n[HKEY_CURRENT_USER\\Software\\App]\r\n\"Data\"=hex:01,02,\\\r\n"
+                 "  03,04,\\\r\n  05\r\n@=dword:0000002a\r\n[-HKEY_CURRENT_USER\\Software\\Old]\r\n"},
+        {".ini", "; comment\n[section]\nkey = value \\\n  continued\nurl = http://x.y/z # note\n"},
+        {".bat", "@echo off\nrem comment\nset A=1\nif exist x (\n  echo %A%\n)\n:label\ngoto :eof\n"},
+        {".txt", "Title\n=====\n\n- bullet with https://example.com\nNOTE: see \"quote\"\n"},
     };
     std::string report;
     for (const auto& shape : shapes) {

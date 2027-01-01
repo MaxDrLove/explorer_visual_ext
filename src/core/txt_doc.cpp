@@ -234,8 +234,8 @@ Result<std::shared_ptr<const Model>> load(const Document& doc, bool whole) {
     return std::shared_ptr<const Model>(std::move(*model));
 }
 
-void show(View raw, std::vector<syntax::Span>& spans, Shown& out) {
-    const View head = raw.substr(0, columnLimit);
+void show(View raw, std::vector<syntax::Span>& spans, Shown& out, size_t limit) {
+    const View head = raw.substr(0, limit);
     if (std::ranges::none_of(head, [](wchar_t c) { return c == L'\t' || masked(c); })) {
         out.view = head;
         return;

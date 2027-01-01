@@ -6,7 +6,7 @@
 
 namespace eve::syntax {
 enum class Flavor : uint8_t {
-    plain, code, yaml, ini, markdown, markup, css, diff, subtitle, batch, org, rst, adoc, latex, bibtex, rdp
+    plain, code, yaml, ini, markdown, markup, css, diff, subtitle, batch, org, rst, adoc, latex, bibtex, rdp, reg, prose
 };
 struct Grammar {
     Flavor flavor = Flavor::code;
@@ -19,7 +19,7 @@ struct Grammar {
     View multi, attrOpen, attrClose, lineStr;
     bool fold = false, pascal = false, dollar = false, at = false, preproc = false, colonKeys = false,
          backslash = false, bang = false, hyphen = false, cmdlets = false, assign = false, targets = false,
-         spaced = false, percent = false, hash = false;
+         spaced = false, hash = false;
     bool nested = false, escape = false, launch = false, symbols = false, directive = false, sfc = false, mdx = false,
          chars = false;   // chars: a backslash outside a string starts a character literal (`\"`, `\newline`)
     uint8_t heredoc = 0;  // 1: <<EOF   2: <<<EOT
@@ -567,12 +567,12 @@ const std::vector<Entry>& table() {
             g.assign = true;
             add(L" .psd1 ", g);
             g = flavored(Flavor::batch);
-            g.keywords = L"echo set if else not exist defined goto call for in do exit setlocal endlocal shift pause "
-                L"start cd chdir md mkdir rd rmdir del copy xcopy move ren rename type cls title color pushd popd "
-                L"errorlevel equ neq lss leq gtr geq";
-            g.types = L"on off";
-            g.quotes = L"\"";
-            g.fold = g.percent = true;
+            g.types = L"echo set cd chdir dir copy move del erase type md mkdir rd rmdir pushd popd setlocal endlocal "
+                L"shift start title cls pause choice ver vol assoc ftype path prompt color mode more sort find findstr "
+                L"attrib xcopy robocopy ren rename mklink timeout taskkill tasklist where clip date time verify subst "
+                L"tree chcp";
+            g.literals = L"on off enabledelayedexpansion disabledelayedexpansion enableextensions disableextensions";
+            g.fold = true;
             add(L" .bat .cmd ", g);
             g = hashLike(L"if elseif else endif foreach endforeach while endwhile function endfunction macro "
                 L"endmacro return break continue", L"PUBLIC PRIVATE INTERFACE STATIC SHARED MODULE OBJECT REQUIRED "
@@ -602,11 +602,11 @@ const std::vector<Entry>& table() {
             g.comment1 = L"#";
             add(L" .toml ", g);
             g = flavored(Flavor::ini);
-            g.literals = L"true false yes no on off";
+            g.literals = L"true false yes no on off null none nil";
             g.comment1 = L"#";
             g.comment2 = L";";
-            g.spaced = true;
-            add(L" .cfg .conf .editorconfig .gitmodules .npmrc .reg .desktop ", g);
+            g.fold = true;
+            add(L" .ini .inf .cfg .conf .editorconfig .gitmodules .gitconfig .npmrc .desktop ", g);
             g.comment2 = L"!";
             add(L" .properties ", g);
             g = flavored(Flavor::ini);
@@ -644,6 +644,8 @@ const std::vector<Entry>& table() {
             g = flavored(Flavor::ini);
             add(L" .ics ", g);
             add(L" .rdp ", flavored(Flavor::rdp));
+            add(L" .reg ", flavored(Flavor::reg));
+            add(L" .txt ", flavored(Flavor::prose));
         }
         return v;
     }();
@@ -680,6 +682,14 @@ const Grammar& grammarFor(std::string_view extension) {
     return plain();
 }
 bool highlighted(std::string_view extension) { return grammarFor(extension).flavor != Flavor::plain; }
+bool wraps(const Grammar& grammar) {
+    return grammar.flavor == Flavor::prose || grammar.flavor == Flavor::ini || grammar.flavor == Flavor::reg ||
+           grammar.flavor == Flavor::batch;
+}
+namespace {
+// Wrapped pages show a long line in several rows, so their lexer reads further into it.
+size_t lineLimit(const Grammar& grammar) { return wraps(grammar) ? 4096 : 512; }
+}
 
 Lexer::Lexer(const Lexer& other)
     : grammar_(other.grammar_), mode_(other.mode_), quote_(other.quote_), depth_(other.depth_), aux_(other.aux_),
@@ -896,17 +906,6 @@ void Lexer::code(View s, size_t i, std::vector<Span>& out) {
             i = std::max(j, i + 1);
             continue;
         }
-        if (g.percent && (c == L'%' || c == L'!')) {
-            size_t j = i + 1;
-            const auto close = s.find(c, i + 1);
-            if (c == L'%' && j < s.size() && (digit(s[j]) || s[j] == L'*' || s[j] == L'~')) {
-                while (j < s.size() && (ident(s[j]) || s[j] == L'~' || s[j] == L'*')) ++j;
-            } else if (close != npos && close > i + 1 && close - i < 64 &&
-                       s.substr(i + 1, close - i - 1).find_first_of(L" \t") == npos) {
-                j = close + 1;
-            }
-            if (j > i + 1) { emit(out, i, j, Kind::property); i = j; continue; }
-        }
         if (g.at && c == L'@' && i + 1 < s.size() &&
             (ident(s[i + 1]) || (s[i + 1] == L'@' && i + 2 < s.size() && ident(s[i + 2])))) {
             size_t j = i + 2;
@@ -1026,23 +1025,268 @@ void Lexer::yaml(View s, std::vector<Span>& out) {
     code(s, i, out);
 }
 
+namespace {
+bool hexDigit(wchar_t c) { return digit(c) || (c >= L'a' && c <= L'f') || (c >= L'A' && c <= L'F'); }
+bool asciiAlpha(wchar_t c) { return lower(c) || upper(c); }
+View trimmed(View s) {
+    s.remove_prefix(skip(s, 0));
+    while (!s.empty() && space(s.back())) s.remove_suffix(1);
+    return s;
+}
+// A token may begin here: the text before it is not part of a word.
+bool tokenStart(View s, size_t at) { return at == 0 || !(ident(s[at - 1]) || s[at - 1] == L'.' || s[at - 1] == L'-'); }
+// A word is letters and digits, joined by an inner dot, hyphen or apostrophe.
+size_t wordEnd(View s, size_t from) {
+    size_t j = from;
+    while (j < s.size()) {
+        if (ident(s[j])) ++j;
+        else if ((s[j] == L'.' || s[j] == L'-' || s[j] == L'\'') && j + 1 < s.size() && ident(s[j + 1])) j += 2;
+        else break;
+    }
+    return j;
+}
+// A number at `from`: decimal, hex, float, version, date, clock time or address. `units` lets a short suffix (px, MB,
+// s) belong to it; a percent sign always does. Returns `from` when the text is no number.
+size_t numberEnd(View s, size_t from, bool units) {
+    const auto n = s.size();
+    size_t j = from;
+    if (j < n && (s[j] == L'-' || s[j] == L'+')) ++j;
+    if (j >= n || !digit(s[j])) return from;
+    if (s[j] == L'0' && j + 2 < n && (s[j + 1] == L'x' || s[j + 1] == L'X') && hexDigit(s[j + 2])) {
+        for (j += 2; j < n && hexDigit(s[j]); ++j) {}
+    } else {
+        while (j < n) {
+            const bool digitNext = j + 1 < n && digit(s[j + 1]);
+            if (digit(s[j])) ++j;
+            else if (digitNext && (s[j] == L'.' || s[j] == L':' || s[j] == L'-' || s[j] == L'/')) j += 2;
+            else if (digitNext && s[j] == L'T' && digit(s[j - 1])) j += 2;   // 2024-01-15T10:30:00
+            else if ((s[j] == L'e' || s[j] == L'E') && j + 1 < n &&
+                     (digit(s[j + 1]) || ((s[j + 1] == L'-' || s[j + 1] == L'+') && j + 2 < n && digit(s[j + 2])))) j += 2;
+            else break;
+        }
+    }
+    if (j < n && s[j] == L'%') ++j;
+    else if (units) {
+        auto end = j;
+        while (end < n && asciiAlpha(s[end])) ++end;
+        if (end - j <= 4) j = end;
+    }
+    return j < n && ident(s[j]) ? from : j;   // `12abc` and `1a2b` are words
+}
+// `#rgb`, `#rgba`, `#rrggbb` and `#rrggbbaa`.
+size_t colorEnd(View s, size_t at) {
+    size_t j = at + 1;
+    while (j < s.size() && hexDigit(s[j])) ++j;
+    const auto digits = j - at - 1;
+    return (digits == 3 || digits == 4 || digits == 6 || digits == 8) && (j >= s.size() || !ident(s[j])) ? j : at;
+}
+// `{8-4-4-4-12}` hex digits, with or without the braces.
+size_t guidEnd(View s, size_t at) {
+    const size_t braces = s[at] == L'{' ? 1 : 0;
+    const size_t first = at + braces;
+    if (first + 36 + braces > s.size()) return at;
+    for (size_t k = 0; k < 36; ++k) {
+        const bool dash = k == 8 || k == 13 || k == 18 || k == 23;
+        if (dash ? s[first + k] != L'-' : !hexDigit(s[first + k])) return at;
+    }
+    const size_t end = first + 36;
+    if (braces) return s[end] == L'}' ? end + 1 : at;
+    return end < s.size() && ident(s[end]) ? at : end;
+}
+// `%NAME%`, `${NAME}`, `$(NAME)`, `$NAME` and the `%U` field codes of desktop entries; `at` when none starts here.
+size_t variableEnd(View s, size_t at) {
+    const auto n = s.size();
+    const wchar_t c = s[at];
+    if (c == L'%') {
+        size_t j = at + 1;
+        while (j < n && j - at <= 64 && (ident(s[j]) || View(L".-()~:,").contains(s[j]))) ++j;
+        if (j < n && s[j] == L'%' && j > at + 1) return j + 1;
+        const bool code = at + 1 < n && asciiAlpha(s[at + 1]) && (at + 2 == n || !ident(s[at + 2]));
+        return code && (at == 0 || space(s[at - 1]) || s[at - 1] == L'=' || s[at - 1] == L'"') ? at + 2 : at;
+    }
+    if (c != L'$' || at + 1 >= n) return at;
+    const wchar_t d = s[at + 1];
+    if (d == L'{' || d == L'(') {
+        const wchar_t close = d == L'{' ? L'}' : L')';
+        size_t j = at + 2;
+        while (j < n && j - at <= 64 && s[j] != close && !space(s[j])) ++j;
+        return j < n && s[j] == close && j > at + 2 ? j + 1 : at;
+    }
+    if (at > 0 && ident(s[at - 1])) return at;
+    if (alpha(d) || d == L'_') {
+        size_t j = at + 2;
+        while (j < n && ident(s[j])) ++j;
+        return j;
+    }
+    return digit(d) ? at + 2 : at;
+}
+// A URL (`scheme://rest`) at `at`. It ends at a blank, a quote or an angle bracket, and at `,` or `;` when `list` is set.
+size_t urlEnd(View s, size_t at, bool list) {
+    size_t j = at;
+    while (j < s.size() && j - at < 16 && (asciiAlpha(s[j]) || digit(s[j]) || s[j] == L'+' || s[j] == L'.' || s[j] == L'-')) ++j;
+    if (j - at < 2 || !s.substr(j).starts_with(L"://") || j + 3 >= s.size()) return at;
+    for (j += 3; j < s.size() && !space(s[j]) && !View(L"\"'<>").contains(s[j]) && !(list && (s[j] == L',' || s[j] == L';')); ++j) {}
+    return j;
+}
+bool pathStart(View s, size_t at) {
+    const auto n = s.size();
+    const wchar_t c = s[at];
+    const wchar_t d = at + 1 < n ? s[at + 1] : 0;
+    const wchar_t e = at + 2 < n ? s[at + 2] : 0;
+    if (asciiAlpha(c) && d == L':' && (e == L'\\' || e == L'/')) return true;   // C:\dir
+    if (c == L'\\') return (d == L'\\' && (ident(e) || e == L'.')) || asciiAlpha(d);   // \\server, \Windows
+    if (c == L'/') return ident(d) || View(L".~$%{_").contains(d);
+    if (c == L'~') return d == L'/';
+    return c == L'.' && (d == L'/' || d == L'\\' || (d == L'.' && (e == L'/' || e == L'\\')));
+}
+// A path ends at a blank, a separator, a quote or the next variable.
+size_t pathEnd(View s, size_t at) {
+    size_t j = at;
+    while (j < s.size() && !space(s[j]) && !View(L",;\"'<>|").contains(s[j]) && (j == at || variableEnd(s, j) == j)) ++j;
+    return j;
+}
+// A string span that leaves the variables inside it to their own colour.
+template <class F>
+void stringSpans(View s, size_t from, size_t to, F variableAt, std::vector<Span>& out) {
+    const View text = s.substr(0, to);
+    size_t piece = from;
+    for (size_t j = from; j < to;) {
+        const auto end = variableAt(text, j);
+        if (end > j) {
+            emit(out, piece, j, Kind::string);
+            emit(out, j, end, Kind::function);
+            piece = j = end;
+        } else ++j;
+    }
+    emit(out, piece, to, Kind::string);
+}
+bool commentChar(const Grammar& g, wchar_t c) {
+    return (c == L';' || c == L'#') && ((!g.comment1.empty() && g.comment1[0] == c) || (!g.comment2.empty() && g.comment2[0] == c));
+}
+
+// The value side of a setting: quoted text, variables, GUIDs, colours, URLs, paths, numbers and literal words.
+void iniValue(const Grammar& g, View s, size_t from, std::vector<Span>& out) {
+    const auto n = s.size();
+    for (size_t i = from; i < n;) {
+        const wchar_t c = s[i];
+        if (space(c)) { ++i; continue; }
+        const bool blankBefore = i > 0 && space(s[i - 1]);
+        if (blankBefore && commentChar(g, c) && !(c == L'#' && colorEnd(s, i) > i)) { emit(out, i, n, Kind::comment); return; }
+        if (blankBefore && c == L'\\' && skip(s, i + 1) >= n) { emit(out, i, i + 1, Kind::muted); return; }
+        if ((c == L'"' || c == L'\'') && (i == 0 || !ident(s[i - 1]))) {
+            const auto close = s.find(c, i + 1);
+            const auto end = close == npos ? n : close + 1;
+            const bool signature = close != npos && close > i + 2 && s[i + 1] == L'$' && s[close - 1] == L'$';   // "$Windows NT$"
+            if (signature) emit(out, i, end, Kind::string);
+            else stringSpans(s, i, end, variableEnd, out);
+            i = end;
+            continue;
+        }
+        if (const auto end = variableEnd(s, i); end > i) {
+            emit(out, i, end, Kind::function);
+            i = end;
+            if (i < n && (s[i] == L'\\' || s[i] == L'/')) {   // %SystemRoot%\system32
+                const auto stop = pathEnd(s, i);
+                emit(out, i, stop, Kind::string);
+                i = stop;
+            }
+            continue;
+        }
+        if ((c == L'{' || hexDigit(c)) && tokenStart(s, i)) {
+            if (const auto end = guidEnd(s, i); end > i) { emit(out, i, end, Kind::number); i = end; continue; }
+        }
+        if (c == L'#' && (i == 0 || !ident(s[i - 1]))) {
+            if (const auto end = colorEnd(s, i); end > i) { emit(out, i, end, Kind::number); i = end; continue; }
+        }
+        if (tokenStart(s, i) && pathStart(s, i)) {
+            const auto end = pathEnd(s, i);
+            emit(out, i, end, Kind::string);
+            i = end;
+            continue;
+        }
+        if (asciiAlpha(c) && tokenStart(s, i)) {
+            if (const auto end = urlEnd(s, i, true); end > i) { emit(out, i, end, Kind::string); i = end; continue; }
+        }
+        if (alpha(c) || c == L'_') {
+            const auto end = wordEnd(s, i);
+            if (tokenStart(s, i) && has(g.literals, s.substr(i, end - i), g.fold)) emit(out, i, end, Kind::keyword);
+            i = end;
+            continue;
+        }
+        if (digit(c) || ((c == L'-' || c == L'+') && i + 1 < n && digit(s[i + 1]))) {
+            if (const auto end = tokenStart(s, i) ? numberEnd(s, i, true) : i; end > i) {
+                emit(out, i, end, Kind::number);
+                i = end;
+            } else i = std::max(wordEnd(s, i), i + 1);
+            continue;
+        }
+        ++i;
+    }
+}
+
+// `:` separates a key from its value when the key is one unbroken name (`127.0.0.1:80` and `C:\dir` are values).
+bool colonKey(View s, size_t first, size_t colon) {
+    if (colon + 1 < s.size() && (s[colon + 1] == L'\\' || s.substr(colon + 1).starts_with(L"//"))) return false;
+    const View key = trimmed(s.substr(first, colon - first));
+    return !key.empty() && !digit(key.front()) && std::ranges::none_of(key, [](wchar_t c) { return space(c); });
+}
+}
+
+// Settings files (ini, inf, conf, cfg, toml, properties, desktop entries, git and editor configs): `[section]` lines,
+// `key = value` lines with typed values, and `;` or `#` comments.
 void Lexer::ini(View s, std::vector<Span>& out) {
     const Grammar& g = *grammar_;
-    const auto i = skip(s, 0);
-    if (i >= s.size()) return;
-    if (s[i] == L'[') { emit(out, i, s.size(), Kind::heading); return; }
-    const View rest = s.substr(i);
+    const auto n = s.size();
+    const auto first = skip(s, 0);
+    if (first >= n) return;
+    const View rest = s.substr(first);
     if ((!g.comment1.empty() && rest.starts_with(g.comment1)) || (!g.comment2.empty() && rest.starts_with(g.comment2))) {
-        emit(out, i, s.size(), Kind::comment);
+        emit(out, first, n, Kind::comment);
         return;
     }
-    size_t from = i;
-    if (const auto eq = s.find_first_of(L"=:", i); eq != npos) {
-        auto end = eq;
-        while (end > i && space(s[end - 1])) --end;
-        if (end > i) { emit(out, i, end, Kind::property); from = eq + 1; }
+    if (s[first] == L'[') {   // [section], [remote "origin"], [[nested]]
+        size_t depth = 0, end = npos;
+        for (size_t j = first; j < n && end == npos; ++j) {
+            if (s[j] == L'"') {
+                const auto close = s.find(L'"', j + 1);
+                if (close == npos) break;
+                j = close;
+            } else if (s[j] == L'[') ++depth;
+            else if (s[j] == L']' && --depth == 0) end = j + 1;
+        }
+        if (end == npos) { emit(out, first, n, Kind::heading); return; }
+        const View inside = s.substr(first + 1, end - first - 2);
+        const bool array = inside.contains(L',') && (digit(inside.front()) || View(L"\"'-").contains(inside.front()));
+        const auto after = skip(s, end);
+        if (!array && (after >= n || commentChar(g, s[after]))) {
+            emit(out, first, end, Kind::heading);
+            emit(out, after, n, Kind::comment);
+            return;
+        }
+        iniValue(g, s, first, out);
+        return;
     }
-    code(s, from, out);
+    size_t keyEnd = npos, separator = npos;
+    if (s[first] == L'"' || s[first] == L'\'') {
+        if (const auto close = s.find(s[first], first + 1); close != npos) {
+            const auto after = skip(s, close + 1);
+            if (after < n && (s[after] == L'=' || s[after] == L':')) { keyEnd = close + 1; separator = after; }
+        }
+    } else {
+        for (size_t j = first; j < n; ++j) {
+            const wchar_t c = s[j];
+            if (c == L'=' || (c == L':' && colonKey(s, first, j))) { separator = j; break; }
+            if (c == L'"' || (commentChar(g, c) && j > first && space(s[j - 1]))) break;
+        }
+        if (separator != npos) {
+            keyEnd = separator;
+            while (keyEnd > first && space(s[keyEnd - 1])) --keyEnd;
+        }
+    }
+    if (separator != npos && keyEnd > first) {
+        emit(out, first, keyEnd, Kind::property);
+        iniValue(g, s, separator + 1, out);
+    } else iniValue(g, s, first, out);
 }
 
 // Remote Desktop connection files: `name:type:value`, where the type is s (text), i (integer) or b (binary, in hex).
@@ -1065,6 +1309,260 @@ void Lexer::rdp(View s, std::vector<Span>& out) {
     case L'b': emit(out, second + 1, s.size(), Kind::comment); break;   // credentials and other opaque blobs
     default: emit(out, second + 1, s.size(), Kind::string); break;
     }
+}
+
+namespace {
+// Index just past the quote that closes the string opening at `at`; `npos` when the line ends first.
+size_t quoteEnd(View s, size_t at) {
+    for (size_t j = at + 1; j < s.size(); ++j) {
+        if (s[j] == L'\\') ++j;
+        else if (s[j] == L'"') return j + 1;
+    }
+    return npos;
+}
+bool registryHive(View name) {
+    return has(L"HKEY_LOCAL_MACHINE HKEY_CURRENT_USER HKEY_CLASSES_ROOT HKEY_USERS HKEY_CURRENT_CONFIG "
+               L"HKEY_PERFORMANCE_DATA HKEY_DYN_DATA HKLM HKCU HKCR HKU HKCC HKPD HKDD", name, true);
+}
+// A `hex:` value runs over the following lines while each line ends with a backslash.
+bool regContinues(View s, bool inside) {
+    auto end = s.size();
+    while (end > 0 && space(s[end - 1])) --end;
+    if (end == 0 || s[end - 1] != L'\\') return false;
+    if (inside) return true;
+    auto i = skip(s, 0);
+    if (i >= end) return false;
+    if (s[i] == L'@') ++i;
+    else if (s[i] == L'"') {
+        i = quoteEnd(s.substr(0, end), i);
+        if (i == npos) return false;
+    } else return false;
+    i = skip(s, i);
+    if (i >= end || s[i] != L'=') return false;
+    i = skip(s, i + 1);
+    return i + 3 <= end && same(s.substr(i, 3), L"hex", true);
+}
+}
+
+// Registry export files (regedit): `[HKEY_…\Key\Path]` headers, `"name"=value` lines, and hex data that continues over
+// several lines. `more` tells that the value goes on at the next line; aux_ remembers it for that line.
+void Lexer::reg(View s, bool more, std::vector<Span>& out) {
+    const bool inside = aux_ != 0;
+    const auto n = s.size();
+    const auto first = skip(s, 0);
+    if (first >= n) return;
+    auto end = n;
+    while (end > first && space(s[end - 1])) --end;
+    const bool cont = more && s[end - 1] == L'\\';
+    const auto data = cont ? end - 1 : end;
+    if (inside) {
+        emit(out, first, data, Kind::number);
+        if (cont) emit(out, data, end, Kind::muted);
+        return;
+    }
+    const wchar_t c = s[first];
+    if (c == L';') { emit(out, first, end, Kind::comment); return; }
+    if (c == L'[') {
+        if (first + 1 < n && s[first + 1] == L'-') { emit(out, first, end, Kind::removed); return; }   // [-HKEY_…]: delete
+        const auto close = s.rfind(L']');
+        const auto stop = close == npos || close <= first ? end : close;
+        for (auto from = first + 1; from < stop;) {
+            const auto cut = s.find(L'\\', from);
+            const bool last = cut == npos || cut >= stop;
+            const auto to = last ? stop : cut;
+            const bool hive = from == first + 1 && registryHive(s.substr(from, to - from));
+            emit(out, from, to, hive ? Kind::type : last ? Kind::function : Kind::heading);
+            if (last) break;
+            emit(out, to, to + 1, Kind::muted);
+            from = to + 1;
+        }
+        return;
+    }
+    const View text = s.substr(first, end - first);
+    if ((text.size() >= 23 && same(text.substr(0, 23), L"Windows Registry Editor", true)) ||
+        (text.size() >= 7 && same(text.substr(0, 7), L"REGEDIT", true))) {
+        emit(out, first, end, Kind::keyword);
+        return;
+    }
+    auto i = first;
+    if (c == L'@') { emit(out, i, i + 1, Kind::property); ++i; }
+    else if (c == L'"') {
+        const auto close = quoteEnd(s, i);
+        if (close == npos) { emit(out, i, end, Kind::property); return; }
+        emit(out, i, close, Kind::property);
+        i = close;
+    } else return;
+    i = skip(s, i);
+    if (i >= end || s[i] != L'=') return;
+    i = skip(s, i + 1);
+    if (i >= end) return;
+    if (s[i] == L'"') {
+        const auto close = quoteEnd(s, i);
+        emit(out, i, close == npos ? end : close, Kind::string);
+    } else if (s[i] == L'-') {
+        emit(out, i, end, Kind::removed);   // "name"=-: delete the value
+    } else if (const auto colon = s.find(L':', i); colon != npos && colon < end) {
+        const View word = s.substr(i, colon - i);
+        const bool hex = word.size() >= 3 && same(word.substr(0, 3), L"hex", true) && (word.size() == 3 || word[3] == L'(');
+        if (hex || same(word, L"dword", true) || same(word, L"qword", true)) {
+            emit(out, i, colon + 1, Kind::type);
+            emit(out, colon + 1, data, Kind::number);
+            if (cont) emit(out, data, end, Kind::muted);
+        }
+    }
+}
+
+namespace {
+constexpr View markerWords = L"TODO FIXME XXX NOTE WARNING BUG HACK";
+
+// A line made of one repeated punctuation character from `chars` (`=====`, `-----`, `*****`); that character, or 0.
+wchar_t rulerChar(View t, View chars) {
+    return t.size() >= 3 && chars.contains(t[0]) && ruler(t, t[0], 3) ? t[0] : 0;
+}
+// A title in capitals: `INSTALLATION`, `TERMS AND CONDITIONS`.
+bool capitals(View t) {
+    size_t run = 0, longest = 0;
+    for (const wchar_t c : t) {
+        if (upper(c) || (c >= 0xc0 && c <= 0xde && c != 0xd7)) longest = std::max(longest, ++run);
+        else if (lower(c) || c >= 0x80) return false;
+        else run = 0;
+    }
+    return longest >= 3;
+}
+// Length of the list marker that starts at `at` (0 when none does): `-`, `*`, `•`, `1.`, `1)`, `(1)`, `a)`, `[x]`. Only a
+// marker followed by a blank and some text counts.
+size_t bulletEnd(View s, size_t at) {
+    const auto n = s.size();
+    const wchar_t c = s[at];
+    size_t j = 0;
+    if (View(L"-*+o\u2022\u25aa\u25e6\u2023\u2013\u2014\u00b7").contains(c)) j = at + 1;
+    else if (c == L'[') {
+        if (at + 2 >= n || s[at + 2] != L']' || !(s[at + 1] == L' ' || lowered(s[at + 1]) == L'x')) return 0;
+        j = at + 3;
+    } else if (c == L'(') {
+        auto k = at + 1;
+        if (k < n && digit(s[k])) {
+            while (k < n && digit(s[k]) && k - at <= 3) ++k;
+        } else if (k < n && asciiAlpha(s[k])) ++k;
+        else return 0;
+        if (k >= n || s[k] != L')') return 0;
+        j = k + 1;
+    } else if (digit(c)) {
+        auto k = at;
+        while (k < n && digit(s[k]) && k - at < 3) ++k;
+        if (k >= n || (s[k] != L'.' && s[k] != L')')) return 0;
+        j = k + 1;
+    } else if (asciiAlpha(c) && at + 1 < n && s[at + 1] == L')') j = at + 2;
+    else return 0;
+    return j < n && space(s[j]) && skip(s, j) < n ? j : 0;
+}
+// The key of a short `Label: value` line (`Author:`, `Build date :`): the index where the key ends, or `at` for none.
+size_t labelEnd(View s, size_t at) {
+    const auto n = s.size();
+    if (at >= n || !asciiAlpha(s[at])) return at;
+    size_t j = at, words = 1;
+    while (j < n && j - at <= 24) {
+        const wchar_t c = s[j];
+        if (ident(c) || View(L"-/&'()").contains(c)) ++j;
+        else if (c == L' ' && j + 1 < n && ident(s[j + 1])) { ++words; ++j; }
+        else break;
+    }
+    auto colon = j;
+    if (colon < n && (s[colon] == L' ' || s[colon] == 0xa0)) ++colon;   // French typography: `Auteur : Jean`
+    if (colon >= n || s[colon] != L':' || words > 3 || j - at > 24) return at;
+    if (colon + 1 < n && !space(s[colon + 1])) return at;
+    return has(markerWords, s.substr(at, j - at), true) ? at : j;
+}
+// `name@example.org` at `at`; the index where it ends, or `at` when the word is no address.
+size_t emailEnd(View s, size_t at) {
+    const auto n = s.size();
+    auto j = at;
+    while (j < n && j - at <= 64 && (ident(s[j]) || View(L"._%+-").contains(s[j]))) ++j;
+    if (j == at || j >= n || s[j] != L'@') return at;
+    auto k = j + 1;
+    size_t dots = 0;
+    while (k < n && k - j <= 255 && (ident(s[k]) || s[k] == L'-' || (s[k] == L'.' && k + 1 < n && ident(s[k + 1])))) {
+        if (s[k] == L'.') ++dots;
+        ++k;
+    }
+    return dots > 0 ? k : at;
+}
+// A URL, `www.` address or e-mail address at `at`, without the sentence punctuation or unmatched bracket after it.
+size_t linkEnd(View s, size_t at) {
+    auto end = urlEnd(s, at, false);
+    if (end == at && s.substr(at).starts_with(L"www.") && at + 4 < s.size() && ident(s[at + 4])) {
+        while (end < s.size() && !space(s[end]) && !View(L"\"<>").contains(s[end])) ++end;
+    }
+    if (end == at) end = emailEnd(s, at);
+    while (end > at + 1) {
+        const wchar_t c = s[end - 1];
+        if (View(L".,;:!?'\"").contains(c)) { --end; continue; }
+        if (c != L')' && c != L']' && c != L'}') break;
+        const wchar_t open = c == L')' ? L'(' : c == L']' ? L'[' : L'{';
+        const auto link = s.substr(at, end - at);
+        if (std::ranges::count(link, open) >= std::ranges::count(link, c)) break;
+        --end;
+    }
+    return end > at + 1 ? end : at;
+}
+// The running text of a line: links, quotations, attention markers and numbers.
+void proseText(View s, size_t from, std::vector<Span>& out) {
+    const auto n = s.size();
+    for (auto i = from; i < n;) {
+        const wchar_t c = s[i];
+        if (c == L'"' || c == 0x201c) {
+            const auto close = s.find(c == L'"' ? L'"' : wchar_t(0x201d), i + 1);
+            if (close != npos && close > i + 1 && close - i <= 201) {
+                emit(out, i, close + 1, Kind::string);
+                i = close + 1;
+            } else ++i;
+            continue;
+        }
+        const bool signedNumber = (c == L'-' || c == L'+') && i + 1 < n && digit(s[i + 1]) && (i == 0 || space(s[i - 1]) || s[i - 1] == L'(');
+        if (!(ident(c) || signedNumber)) { ++i; continue; }
+        if (!signedNumber && !tokenStart(s, i)) { i = wordEnd(s, i); continue; }
+        if (!signedNumber) {
+            if (const auto end = linkEnd(s, i); end > i) { emit(out, i, end, Kind::link); i = end; continue; }
+            const auto end = wordEnd(s, i);
+            if (has(markerWords, s.substr(i, end - i), false)) { emit(out, i, end, Kind::keyword); i = end; continue; }
+        }
+        if (const auto end = numberEnd(s, i, false); end > i) {
+            emit(out, i, end, Kind::number);
+            i = end;
+        } else i = signedNumber ? i + 1 : wordEnd(s, i);
+    }
+}
+}
+
+// Plain-text documents: underlined and capitalised headings, rules, list markers, `Label:` keys, links, quotations,
+// attention markers and numbers. The rest keeps the text colour.
+void Lexer::prose(View s, View next, std::vector<Span>& out) {
+    const auto first = skip(s, 0);
+    if (first >= s.size()) return;
+    auto end = s.size();
+    while (space(s[end - 1])) --end;
+    const View text = s.substr(first, end - first);
+    if (text[0] == L'#' && (text.size() == 1 || !(asciiAlpha(text[1]) || digit(text[1])))) {
+        emit(out, first, end, Kind::comment);
+        return;
+    }
+    if (rulerChar(text, L"=-_*~+#^")) { emit(out, first, end, Kind::muted); return; }
+    const View below = trimmed(next);
+    if ((text.size() <= 120 && rulerChar(below, L"=-~^*+#")) ||
+        (text.size() <= 60 && !View(L".,;").contains(text.back()) && capitals(text) && !capitals(below))) {
+        emit(out, first, end, Kind::heading);
+        return;
+    }
+    auto i = first;
+    if (const auto bullet = bulletEnd(s, i); bullet > 0) {
+        emit(out, i, bullet, Kind::property);
+        i = skip(s, bullet);
+    }
+    if (const auto label = labelEnd(s, i); label > i) {
+        emit(out, i, label, Kind::property);
+        i = label;
+    }
+    proseText(s, i, out);
 }
 
 void Lexer::markdown(View s, View next, std::vector<Span>& out) {
@@ -1409,20 +1907,409 @@ void Lexer::css(View s, std::vector<Span>& out) {
     }
 }
 
-void Lexer::batch(View s, std::vector<Span>& out) {
-    size_t i = skip(s, 0);
-    if (i >= s.size()) return;
-    if (s[i] == L'@') { emit(out, i, i + 1, Kind::keyword); i = skip(s, i + 1); }
-    if (i >= s.size()) return;
-    const View rest = s.substr(i);
-    if (rest.starts_with(L"::") ||
-        (rest.size() >= 3 && same(rest.substr(0, 3), L"rem", true) && (rest.size() == 3 || space(rest[3])))) {
-        emit(out, i, s.size(), Kind::comment);
-        return;
+namespace {
+constexpr View batchControl = L"if for else goto call exit";
+constexpr View batchCondition = L"not exist defined errorlevel cmdextversion equ neq lss leq gtr geq";
+constexpr View batchStops = L"&|<>()\"^%!=,;";   // ends a plain word
+
+bool alnum(wchar_t c) { return asciiAlpha(c) || digit(c); }
+
+// `%NAME%`, `%~dp0`, `%1`, `%*`, `%%i`, `%%~dpi` and `!NAME!`; the index where the variable ends, or `at` when none starts here.
+size_t batchVariable(View s, size_t at) {
+    const auto n = s.size();
+    if (s[at] == L'!') {
+        auto j = at + 1;
+        while (j < n && j - at <= 64 && !space(s[j]) && s[j] != L'!' && s[j] != L'"' && s[j] != L'%') ++j;
+        return j < n && s[j] == L'!' && j > at + 1 ? j + 1 : at;
     }
-    if (rest.front() == L':') { emit(out, i, s.size(), Kind::heading); return; }
-    code(s, i, out);
+    if (s[at] != L'%' || at + 1 >= n) return at;
+    auto j = at + 1;
+    if (s[j] == L'%') {   // %%i in loops; any other %% is an escaped percent sign
+        if (++j < n && s[j] == L'~') {
+            while (++j < n && alnum(s[j])) {}
+            return j > at + 3 ? j : at;
+        }
+        return j < n && alnum(s[j]) ? j + 1 : at;
+    }
+    if (digit(s[j]) || s[j] == L'*') return j + 1;
+    if (s[j] == L'~') {
+        while (++j < n && (asciiAlpha(s[j]) || s[j] == L'$' || s[j] == L':' || s[j] == L'_')) {}
+        return j < n && digit(s[j]) ? j + 1 : at;
+    }
+    if (!alpha(s[j]) && s[j] != L'_') return at;
+    while (j < n && j - at <= 64 && s[j] != L'%' && !space(s[j]) && s[j] != L'"') ++j;
+    return j < n && s[j] == L'%' ? j + 1 : at;
 }
+// The end of the argument starting at `from`: quotes keep blanks and operators inside, and `^` escapes a character.
+size_t batchTokenEnd(View s, size_t from, bool block) {
+    bool quoted = false;
+    auto j = from;
+    for (; j < s.size(); ++j) {
+        const wchar_t c = s[j];
+        if (c == L'"') quoted = !quoted;
+        else if (quoted) continue;
+        else if (c == L'^') ++j;
+        else if (space(c) || View(L"&|<>").contains(c) || (block && c == L')')) break;
+    }
+    return std::min(j, s.size());
+}
+size_t unquotedEquals(View t) {
+    bool quoted = false;
+    for (size_t j = 0; j + 1 < t.size(); ++j) {
+        if (t[j] == L'"') quoted = !quoted;
+        else if (!quoted && t[j] == L'=' && t[j + 1] == L'=') return j;
+    }
+    return npos;
+}
+// Where the condition of an `if` ends: `exist x`, `defined x`, `errorlevel n`, `a == b`, `a equ b`.
+size_t batchConditionEnd(View s, size_t from, bool block) {
+    const auto token = [&](size_t at) { return batchTokenEnd(s, at, block); };
+    const auto next = [&](size_t at) { return token(skip(s, at)); };
+    auto j = skip(s, from);
+    if (j + 1 < s.size() && s[j] == L'/' && lowered(s[j + 1]) == L'i') j = skip(s, j + 2);
+    auto end = token(j);
+    if (same(s.substr(j, end - j), L"not", true)) {
+        j = skip(s, end);
+        end = token(j);
+    }
+    const View first = s.substr(j, end - j);
+    if (has(L"exist defined errorlevel cmdextversion", first, true)) return next(end);
+    if (const auto eq = unquotedEquals(first); eq != npos) return eq + 2 == first.size() ? next(end) : end;
+    const auto second = skip(s, end);
+    const auto secondEnd = token(second);
+    const View op = s.substr(second, secondEnd - second);
+    if (op.starts_with(L"==")) return op.size() > 2 ? secondEnd : next(secondEnd);
+    return has(L"equ neq lss leq gtr geq", op, true) ? next(secondEnd) : end;
+}
+size_t integerEnd(View s, size_t from) {
+    auto j = from;
+    if (s[j] == L'0' && j + 2 < s.size() && (s[j + 1] == L'x' || s[j + 1] == L'X') && hexDigit(s[j + 2])) {
+        for (j += 2; j < s.size() && hexDigit(s[j]); ++j) {}
+    } else {
+        while (j < s.size() && digit(s[j])) ++j;
+    }
+    return j;
+}
+
+// One line of a batch file. Each token is either in command position (it starts a command) or an argument.
+class BatchScan {
+    const Grammar& g_;
+    View s_;
+    std::vector<Span>& out_;
+    size_t n_, i_ = 0, condEnd_ = 0;
+    uint16_t depth_ = 0, setDepth_ = 0;
+    uint8_t loop_ = 0;   // for: 1 head, 2 before the set, 3 inside the set, 4 before `do`
+    bool command_ = true, cond_ = false;
+
+    bool more(size_t at) const { return at < n_; }
+    // `(` and `)` that belong to a command instead of a block are left to that command.
+    bool endsCommand(wchar_t c) const { return View(L"&|<>").contains(c) || (c == L')' && depth_ > 0); }
+    void plainWord() {
+        auto j = i_ + 1;
+        while (more(j) && !space(s_[j]) && !batchStops.contains(s_[j])) ++j;
+        i_ = j;
+    }
+    void label() {
+        if (i_ + 1 < n_ && (s_[i_ + 1] == L':' || space(s_[i_ + 1]))) {
+            emit(out_, i_, n_, Kind::comment);
+        } else {
+            auto end = i_ + 1;
+            while (more(end) && !space(s_[end])) ++end;
+            emit(out_, i_, end, Kind::function);
+            emit(out_, end, n_, Kind::comment);   // text after a label is ignored
+        }
+        i_ = n_;
+    }
+    void labelArgument() {
+        const auto from = skip(s_, i_);
+        if (!more(from) || View(L"%!\"&|<>()").contains(s_[from])) return;
+        auto end = from + 1;
+        while (more(end) && !space(s_[end]) && !View(L"&|<>()\"").contains(s_[end])) ++end;
+        emit(out_, from, end, Kind::function);
+        i_ = end;
+    }
+    void escape() {
+        if (skip(s_, i_ + 1) >= n_) {
+            emit(out_, i_, i_ + 1, Kind::muted);   // a line that goes on below
+            ++i_;
+        } else i_ += 2;
+    }
+    void quoted(wchar_t quote) {
+        command_ = false;
+        const auto close = s_.find(quote, i_ + 1);
+        const auto end = close == npos ? n_ : close + 1;
+        stringSpans(s_, i_, end, batchVariable, out_);
+        i_ = end;
+    }
+    void redirect() {
+        const wchar_t c = s_[i_];
+        while (more(i_) && s_[i_] == c) ++i_;
+        if (i_ + 1 < n_ && s_[i_] == L'&' && digit(s_[i_ + 1])) i_ += 2;   // 2>&1
+    }
+    void open() {
+        if (loop_ == 2) { loop_ = 3; setDepth_ = 1; }
+        else if (loop_ == 3) ++setDepth_;
+        else { ++depth_; command_ = true; }
+        ++i_;
+    }
+    void close() {
+        if (loop_ == 3) {
+            if (--setDepth_ == 0) loop_ = 4;
+        } else {
+            if (depth_ > 0) --depth_;
+            command_ = true;   // `) else (`
+        }
+        ++i_;
+    }
+    void switchArgument() {   // /e  /c:  -v  --flag
+        auto j = i_ + 1;
+        if (s_[i_] == L'/') {
+            while (more(j) && (alnum(s_[j]) || s_[j] == L'?')) ++j;
+            if (more(j) && s_[j] == L':') ++j;
+        } else {
+            if (more(j) && s_[j] == L'-') ++j;
+            while (more(j) && (alnum(s_[j]) || s_[j] == L'_' || s_[j] == L'-')) ++j;
+        }
+        emit(out_, i_, j, Kind::property);
+        i_ = j;
+    }
+    bool numberWord() {
+        if (digit(s_[i_]) && i_ + 1 < n_ && (s_[i_ + 1] == L'>' || s_[i_ + 1] == L'<')) { ++i_; return true; }   // 2>nul
+        const auto end = numberEnd(s_, i_, false);
+        if (end <= i_ || (more(end) && !space(s_[end]) && !batchStops.contains(s_[end]))) return false;
+        emit(out_, i_, end, Kind::number);
+        i_ = end;
+        return true;
+    }
+    // `in` and `do` of a for loop, and the operators of an if condition.
+    bool controlWord() {
+        auto end = i_;
+        while (more(end) && asciiAlpha(s_[end])) ++end;
+        const bool alone = (i_ == 0 || space(s_[i_ - 1]) || s_[i_ - 1] == L')') && (!more(end) || space(s_[end]) || s_[end] == L'(');
+        if (!alone) return false;
+        const View w = s_.substr(i_, end - i_);
+        if (loop_ == 1 && same(w, L"in", true)) loop_ = 2;
+        else if (loop_ == 4 && same(w, L"do", true)) { loop_ = 0; command_ = true; }
+        else if (!(cond_ && has(batchCondition, w, true))) return false;
+        emit(out_, i_, end, Kind::keyword);
+        i_ = end;
+        return true;
+    }
+    void word() {
+        const wchar_t c = s_[i_];
+        command_ = false;
+        if (c == L'%' || c == L'!') {
+            if (const auto end = batchVariable(s_, i_); end > i_) {
+                emit(out_, i_, end, Kind::function);
+                i_ = end;
+                if (more(i_) && (s_[i_] == L'\\' || s_[i_] == L'/')) plainWord();   // %TEMP%\file
+                return;
+            }
+        } else if (asciiAlpha(c)) {
+            if (controlWord()) return;
+        } else if (c == L'=' && cond_ && i_ + 1 < n_ && s_[i_ + 1] == L'=') {
+            emit(out_, i_, i_ + 2, Kind::keyword);
+            i_ += 2;
+            return;
+        } else if (i_ + 1 < n_ &&
+                   ((c == L'/' && (alnum(s_[i_ + 1]) || s_[i_ + 1] == L'?')) || (c == L'-' && asciiAlpha(s_[i_ + 1])))) {
+            switchArgument();
+            return;
+        } else if (digit(c) || (c == L'-' && i_ + 1 < n_ && digit(s_[i_ + 1]))) {
+            if (numberWord()) return;
+        }
+        plainWord();
+    }
+    // A word in command position: a control word, a built-in command (both coloured), or an external program.
+    void commandWord() {
+        auto end = i_;
+        while (more(end) && asciiAlpha(s_[end])) ++end;
+        const View w = s_.substr(i_, end - i_);
+        const auto is = [&](View word) { return same(w, word, true); };
+        const wchar_t edge = more(end) ? s_[end] : L' ';
+        const bool prints = is(L"echo") || is(L"cd") || is(L"chdir");   // echo. cd..
+        if (is(L"rem") && (space(edge) || View(L".:/").contains(edge))) {
+            emit(out_, i_, n_, Kind::comment);
+            i_ = n_;
+            return;
+        }
+        const bool whole = space(edge) || View(L"&|<>()\"^,;=/\\:").contains(edge) || (edge == L'.' && prints);
+        const bool control = whole && has(batchControl, w, true);
+        command_ = false;
+        if (!control && !(whole && has(g_.types, w, true))) { plainWord(); return; }
+        emit(out_, i_, end, control ? Kind::keyword : Kind::type);
+        i_ = end;
+        if (is(L"if")) {
+            cond_ = true;
+            condEnd_ = batchConditionEnd(s_, end, depth_ > 0);
+        } else if (is(L"for")) loop_ = 1;
+        else if (is(L"else")) command_ = true;
+        else if (is(L"goto")) labelArgument();
+        else if (is(L"call")) {
+            const auto from = skip(s_, end);
+            if (more(from) && s_[from] == L':') labelArgument();
+            else command_ = true;
+        } else if (is(L"echo")) echoText();
+        else if (is(L"set")) setArguments();
+        else if (is(L"setlocal")) {
+            const auto from = skip(s_, end);
+            auto stop = from;
+            while (more(stop) && asciiAlpha(s_[stop])) ++stop;
+            if (stop > from && has(g_.literals, s_.substr(from, stop - from), true)) {
+                emit(out_, from, stop, Kind::keyword);
+                i_ = stop;
+            }
+        }
+    }
+    // The text of an echo: variables and quotations stand out, everything else (switches, numbers) is just text.
+    void echoText() {
+        const auto from = skip(s_, i_);
+        auto end = from;
+        while (more(end) && asciiAlpha(s_[end])) ++end;
+        const auto after = skip(s_, end);
+        const View w = s_.substr(from, end - from);
+        if ((same(w, L"on", true) || same(w, L"off", true)) && (!more(after) || View(L"&|)<>").contains(s_[after]))) {
+            emit(out_, from, end, Kind::keyword);
+            i_ = end;
+            return;
+        }
+        while (more(i_)) {
+            const wchar_t c = s_[i_];
+            if (c == L'"') {
+                const auto close = s_.find(L'"', i_ + 1);
+                const auto stop = close == npos ? n_ : close + 1;
+                stringSpans(s_, i_, stop, batchVariable, out_);
+                i_ = stop;
+            } else if (c == L'^') escape();
+            else if (endsCommand(c)) break;
+            else if (const auto stop = batchVariable(s_, i_); stop > i_) {
+                emit(out_, i_, stop, Kind::function);
+                i_ = stop;
+            } else ++i_;
+        }
+    }
+    void setValue(size_t from, size_t to) {
+        if (to <= from) return;
+        const View value = s_.substr(from, to - from);
+        if (std::ranges::all_of(value, digit)) emit(out_, from, to, Kind::number);
+        else stringSpans(s_, from, to, batchVariable, out_);
+    }
+    // set NAME=value, set "NAME=value", set NAME (shows the variable), set /p NAME=prompt.
+    void assignment() {
+        const bool quotes = more(i_) && s_[i_] == L'"';
+        const auto from = quotes ? i_ + 1 : i_;
+        auto equals = from;
+        while (more(equals) && s_[equals] != L'=' && !endsCommand(s_[equals]) && !(quotes && s_[equals] == L'"')) ++equals;
+        auto nameEnd = equals;
+        while (nameEnd > from && space(s_[nameEnd - 1])) --nameEnd;
+        emit(out_, from, nameEnd, Kind::property);
+        if (!more(equals) || s_[equals] != L'=') { i_ = equals; return; }
+        const auto start = equals + 1;
+        if (quotes) {
+            const auto close = s_.find(L'"', start);
+            const auto end = close == npos ? n_ : close;
+            setValue(start, end);
+            i_ = close == npos ? n_ : close + 1;
+            return;
+        }
+        bool inside = false;
+        auto end = start;
+        for (; end < n_; ++end) {
+            const wchar_t c = s_[end];
+            if (c == L'"') inside = !inside;
+            else if (c == L'^') ++end;
+            else if (!inside && endsCommand(c)) break;
+        }
+        end = std::min(end, n_);
+        auto last = end;
+        while (last > start && space(s_[last - 1])) --last;
+        setValue(start, last);
+        i_ = end;
+    }
+    bool assigns(size_t at) const {
+        at = skip(s_, at);
+        if (!more(at)) return false;
+        if (s_[at] == L'=') return true;
+        if (View(L"+-*/%&^|").contains(s_[at])) return at + 1 < n_ && s_[at + 1] == L'=';
+        return (s_[at] == L'<' || s_[at] == L'>') && at + 2 < n_ && s_[at + 1] == s_[at] && s_[at + 2] == L'=';
+    }
+    // set /a: numbers, variables and the names being assigned; a quote keeps `&` and `>` part of the expression.
+    void expression() {
+        bool inside = false;
+        size_t parens = 0;
+        while (more(i_)) {
+            const wchar_t c = s_[i_];
+            if (c == L'"') { inside = !inside; ++i_; }
+            else if (!inside && View(L"&|<>").contains(c)) break;
+            else if (c == L'(') { ++parens; ++i_; }
+            else if (c == L')') {
+                if (parens == 0 && !inside && depth_ > 0) break;
+                if (parens > 0) --parens;
+                ++i_;
+            } else if (c == L'%' && i_ > 0 && (ident(s_[i_ - 1]) || s_[i_ - 1] == L')')) {   // modulo, doubled in batch files
+                ++i_;
+                if (more(i_) && s_[i_] == L'%') ++i_;
+            } else if (const auto end = batchVariable(s_, i_); end > i_) {
+                emit(out_, i_, end, Kind::function);
+                i_ = end;
+            } else if (digit(c)) {
+                const auto stop = integerEnd(s_, i_);
+                emit(out_, i_, stop, Kind::number);
+                i_ = stop;
+            } else if (alpha(c) || c == L'_') {
+                auto stop = i_;
+                while (more(stop) && ident(s_[stop])) ++stop;
+                if (assigns(stop)) emit(out_, i_, stop, Kind::property);
+                i_ = stop;
+            } else ++i_;
+        }
+    }
+    void setArguments() {
+        auto from = skip(s_, i_);
+        bool arithmetic = false;
+        while (from + 1 < n_ && s_[from] == L'/' && View(L"aApP").contains(s_[from + 1]) &&
+               (from + 2 >= n_ || space(s_[from + 2]) || s_[from + 2] == L'"')) {
+            emit(out_, from, from + 2, Kind::property);
+            arithmetic = arithmetic || lowered(s_[from + 1]) == L'a';
+            from = skip(s_, from + 2);
+        }
+        i_ = from;
+        if (arithmetic) expression();
+        else assignment();
+    }
+
+public:
+    BatchScan(const Grammar& grammar, View s, std::vector<Span>& out) : g_(grammar), s_(s), out_(out), n_(s.size()) {}
+    void run() {
+        i_ = skip(s_, 0);
+        if (more(i_) && s_[i_] == L':') { label(); return; }
+        while (more(i_)) {
+            if (cond_ && i_ >= condEnd_) { cond_ = false; command_ = true; }
+            const wchar_t c = s_[i_];
+            if (space(c)) ++i_;
+            else if (c == L'&' || c == L'|') {
+                command_ = true;
+                while (more(i_) && s_[i_] == c) ++i_;
+            } else if (c == L'@' && command_) {
+                emit(out_, i_, i_ + 1, Kind::keyword);
+                ++i_;
+            } else if (c == L'(') open();
+            else if (c == L')') close();
+            else if (c == L'<' || c == L'>') redirect();
+            else if (c == L'^') escape();
+            else if (c == L':' && command_ && s_.substr(i_).starts_with(L"::")) {
+                emit(out_, i_, n_, Kind::comment);
+                i_ = n_;
+            } else if (c == L'"' || (loop_ == 3 && (c == L'\'' || c == L'`'))) quoted(c);
+            else if (command_ && asciiAlpha(c)) commandWord();
+            else word();
+        }
+    }
+};
+}
+
+// Batch files: labels, comments, control flow, built-in commands, variables, switches and the arguments of set and echo.
+void Lexer::batch(View s, std::vector<Span>& out) { BatchScan(*grammar_, s, out).run(); }
 
 // GNU as (`.s`) and NASM/MASM (`.asm`): labels, directives, mnemonics, registers, immediates, several comment styles.
 void Lexer::assembly(View s, std::vector<Span>& out) {
@@ -2215,7 +3102,7 @@ bool Lexer::opens(View s, View next) const {
     const View n = next.substr(skip(next, 0));
     switch (g.flavor) {
     case Flavor::plain: case Flavor::yaml: case Flavor::ini: case Flavor::diff: case Flavor::subtitle:
-    case Flavor::batch: case Flavor::rdp:
+    case Flavor::batch: case Flavor::rdp: case Flavor::reg: case Flavor::prose:
         return false;
     case Flavor::code:
         if (g.assembly) return g.assembly == 1 && s.contains(L"/*");
@@ -2238,7 +3125,9 @@ bool Lexer::opens(View s, View next) const {
 }
 bool Lexer::carries(View s, View next) const {
     if (!started_ || mode_ != Mode::none || aux_ != 0 || inner_) return true;
-    return opens(s.size() > 512 ? s.substr(0, 512) : s, next.size() > 512 ? next.substr(0, 512) : next);
+    if (grammar_->flavor == Flavor::reg) return regContinues(s, false);
+    const auto limit = lineLimit(*grammar_);
+    return opens(s.size() > limit ? s.substr(0, limit) : s, next.size() > limit ? next.substr(0, limit) : next);
 }
 void Lexer::skim(View s, View next) {
     if (!carries(s, next)) return;
@@ -2250,9 +3139,11 @@ void Lexer::skim(View s, View next) {
 void Lexer::line(View s, std::vector<Span>& out) { line(s, View{}, out); }
 
 void Lexer::line(View s, View next, std::vector<Span>& out) {
-    if (s.size() > 512) s = s.substr(0, 512);
-    if (next.size() > 512) next = next.substr(0, 512);
     const Grammar& g = *grammar_;
+    const auto limit = lineLimit(g);
+    const View whole = s;
+    if (s.size() > limit) s = s.substr(0, limit);
+    if (next.size() > limit) next = next.substr(0, limit);
     switch (g.flavor) {
     case Flavor::plain: break;
     case Flavor::code: {
@@ -2278,6 +3169,13 @@ void Lexer::line(View s, View next, std::vector<Span>& out) {
     case Flavor::yaml: yaml(s, out); break;
     case Flavor::ini: ini(s, out); break;
     case Flavor::rdp: rdp(s, out); break;
+    case Flavor::reg: {
+        const bool more = regContinues(whole, aux_ != 0);
+        reg(s, more, out);
+        aux_ = more ? 1 : 0;
+        break;
+    }
+    case Flavor::prose: prose(s, next, out); break;
     case Flavor::markdown: markdown(s, next, out); break;
     case Flavor::markup: markup(s, out); break;
     case Flavor::css: css(s, out); break;

@@ -51,6 +51,23 @@ struct Sheet {
 // Every coloured run is a Direct2D draw call, so on a page of very dense lines only the first runs of a line stay
 // coloured; this is how many runs a line may keep when `rows` lines are drawn.
 [[nodiscard]] size_t spanAllowance(size_t rows) noexcept;
+
+// Soft wrapping, for the formats whose long lines are prose or settings (`syntax::wraps`). A character takes `cellsOf`
+// cells of a monospaced row: none for combining marks and joiners, two for wide East Asian forms and emoji.
+[[nodiscard]] size_t cellsOf(char32_t c) noexcept;
+struct Row {
+    uint32_t begin, end;   // [begin, end) of the line, trailing blanks excluded
+    uint32_t indent;       // cells left blank before the row: a hanging indent on continuation rows
+    uint32_t cells;        // cells the text of the row takes
+};
+struct Wrapped {
+    std::vector<Row> rows;   // never empty
+    bool more{};             // text remains after the last row
+};
+// Breaks `text` (tabs already expanded) into rows of at most `width` cells: at a blank, after `- / \ , ;`, or inside a
+// word too long for a row. A continuation row is indented by two cells at least, more to keep the indent of the line
+// and to hang under its list marker. At most `maxRows` rows are planned.
+[[nodiscard]] Wrapped wrapRows(View text, size_t width, size_t maxRows);
 // Code with line numbers and syntax colours; `first` is the first visible line. A thumbnail shows the first screenful.
 [[nodiscard]] Result<PreviewPage> codePage(const Document& doc, const Model& model, UINT side, size_t first,
                                            bool preview);

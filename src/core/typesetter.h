@@ -10,7 +10,7 @@ struct Typesetter {
     wil::com_ptr<IDWriteFactory> factory;
     wil::com_ptr<IDWriteTextFormat> format;
     wil::com_ptr<IDWriteInlineObject> ellipsis;
-    enum Ink { plain, faint, keyword, type, string, number, comment, function, property, heading, added, removed, badge, inkCount };
+    enum Ink { plain, faint, keyword, type, string, number, comment, function, property, heading, added, removed, badge, link, inkCount };
     wil::com_ptr<ID2D1SolidColorBrush> inks[inkCount];
     Typesetter(Canvas& c, float size, bool light, Language language) : canvas(c) {
         THROW_IF_FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
@@ -23,9 +23,9 @@ struct Typesetter {
         // The light theme is GitHub's (white page, red keywords, dark blue strings); the dark theme is VS Code Dark+.
         constexpr UINT colors[][inkCount]{
             {0xe1e8f3, 0x90a2be, 0x569cd6, 0x4ec9b0, 0xce9178, 0xb5cea8, 0x6a9955, 0xdcdcaa, 0x9cdcfe, 0x4fc1ff,
-             0x7fd28b, 0xff7b72, 0xffffff},
+             0x7fd28b, 0xff7b72, 0xffffff, 0x58a6ff},
             {0x24292f, 0x8c959f, 0xcf222e, 0x953800, 0x0a3069, 0x0550ae, 0x6e7781, 0x8250df, 0x116329, 0x0550ae,
-             0x116329, 0x82071e, 0xffffff}};
+             0x116329, 0x82071e, 0xffffff, 0x0969da}};
         for (size_t i = 0; i < inkCount; ++i)
             THROW_IF_FAILED(canvas.target->CreateSolidColorBrush(D2D1::ColorF(colors[light][i]), inks[i].put()));
     }
@@ -42,6 +42,8 @@ struct Typesetter {
         case K::heading: return heading;
         case K::added: return added;
         case K::removed: return removed;
+        case K::link: return link;
+        case K::muted: return faint;
         default: return plain;
         }
     }
