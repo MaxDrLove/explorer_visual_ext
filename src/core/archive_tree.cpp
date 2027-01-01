@@ -1,5 +1,6 @@
 #include "archive_tree.h"
 #include "tools.h"
+#include "txt_page.h"
 #include "typesetter.h"
 
 namespace eve::archive {
@@ -43,15 +44,13 @@ void glyph(Canvas& canvas, bool folder, float x, float y, float size) {
 Result<Bitmap> draw(const Document& doc, const Listing& listing, UINT side, bool preview, size_t& first,
                     size_t& visible, size_t& total) try {
     const auto language = doc.language;
-    Canvas canvas(side);
-    const bool light = lightTheme();
-    const auto edge = static_cast<float>(side);
-    const float font = preview ? std::clamp(edge / 38, 10.f, 19.f) : std::max(5.f, edge / 15);
-    const float step = font * 1.42f, margin = font * .45f, indent = font * 1.25f;
-    const float head = step * 1.3f, bottom = preview ? edge : edge - step;
-    Typesetter print(canvas, font, light, language);
-    canvas.fill({0, 0, edge, edge}, light ? 0xf7f9fc : 0x151d29);
-    canvas.fill({0, 0, edge, head}, light ? 0xdceaff : 0x273956);
+    txt::Sheet sheet(txt::pageOf(doc, side, preview), preview, language);
+    Canvas& canvas = sheet.canvas;
+    Typesetter& print = sheet.print;
+    const float edge = sheet.edge, font = sheet.font, step = sheet.step, margin = sheet.margin, head = sheet.head;
+    const float indent = font * 1.25f, bottom = preview ? sheet.height : sheet.height - step;
+    sheet.strip(0, head, sheet.header());
+    if (preview) sheet.strip(head, 1, sheet.rule());
     glyph(canvas, true, margin, (head - font) / 2, font);
     print.draw(summary(listing, language), margin + font * 1.5f, (head - step) / 2,
                edge - margin * 2 - font * 1.5f, step, Typesetter::plain, {}, false, true);
@@ -90,7 +89,7 @@ Result<Bitmap> draw(const Document& doc, const Listing& listing, UINT side, bool
     visible = count;
     const size_t hidden = total - base - count;
 
-    const UINT rule = light ? 0xc5d2e1 : 0x3b4d62;
+    const UINT rule = sheet.rule();
     const float sizeWidth = preview ? font * 8 : 0;
     float y = top;
     for (size_t i = 0; i < count; ++i) {
@@ -104,7 +103,7 @@ Result<Bitmap> draw(const Document& doc, const Listing& listing, UINT side, bool
         const float textX = x + font * 1.45f;
         print.draw(node->folder ? node->name + L'/' : node->name, textX, y,
                    edge - textX - margin - sizeWidth, step,
-                   node->folder ? Typesetter::keyword : Typesetter::plain, {}, false, true);
+                   node->folder ? Typesetter::heading : Typesetter::plain, {}, false, true);
         if (preview) print.draw(sizeText(node->size, language), edge - margin - sizeWidth, y, sizeWidth,
                                 step, Typesetter::faint, {}, true);
         y += step;

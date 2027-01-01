@@ -62,12 +62,12 @@ EVE_TEST(archive_zip_folder_tree_in_preview_pane) {
                                           L"src/", L"src/main.cpp"}));
 
     // A small pane scrolls over the 7 rows ...
-    const auto top = pageOf(doc, 96);
-    validate(top.bitmap, 96);
+    const auto top = pageOf(doc, 128);
+    validate(top.bitmap, 128);
     CHECK(top.total == 7 && top.first == 0 && top.visible > 0 && top.visible < top.total);
     CHECK(shows(top.bitmap, kFileGlyph) && colors(top.bitmap) >= 6);
-    const auto bottom = pageOf(doc, 96, 100);   // past the end: clamped
-    validate(bottom.bitmap, 96);
+    const auto bottom = pageOf(doc, 128, 100);   // past the end: clamped
+    validate(bottom.bitmap, 128);
     CHECK(bottom.total == 7 && bottom.first == 7 - bottom.visible && !same(top.bitmap, bottom.bitmap));
     // ... a taller one shows every row and reports that there is nothing to scroll.
     const auto all = pageOf(doc, 320);
@@ -217,8 +217,8 @@ EVE_TEST(archive_tar_tree_long_and_pax_names) {
                                           L"src/", L"src/main.cpp"}));
     CHECK(listingOf(doc).format == L"TAR" && listingOf(doc).note.empty());
     // Scrolling and thumbnails work like for ZIP.
-    const auto page = pageOf(doc, 96);
-    validate(page.bitmap, 96);
+    const auto page = pageOf(doc, 128);
+    validate(page.bitmap, 128);
     CHECK(page.total == 9 && page.visible < page.total && shows(page.bitmap, kFileGlyph));
     check(".tar", tar);
 }
