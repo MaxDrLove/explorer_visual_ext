@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="dawn" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#253da4"/>
+      <stop offset=".48" stop-color="#7b86fa"/>
+      <stop offset=".8" stop-color="#ffbc9c"/>
+    </linearGradient>
+    <linearGradient id="water" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#7ff3e3"/>
+      <stop offset="1" stop-color="#2784cf"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="url(#dawn)"/>
+  <circle cx="179" cy="86" r="35" fill="#ffedbc"/>
+  <path d="M29 51H47M38 42V60M116 27H128M122 21V33" stroke="#bfe9ff" stroke-width="3"/>
+  <path d="M0 174L65 82L130 155L164 123L207 153L256 111V256H0Z" fill="#354db1"/>
+  <path d="M65 82L37 122L59 109L68 124L76 108L92 113Z" fill="#d1f4ff"/>
+  <path d="M0 171L45 146L96 171L206 132L256 149V256H0Z" fill="#183875"/>
+  <path d="M0 183H256V256H0Z" fill="url(#water)"/>
+  <path d="M0 171L101 193L0 224ZM256 166L164 185L256 205Z" fill="#102e56"/>
+  <path d="M130 196H166M99 213H149M141 232H201" stroke="#dbfffb" stroke-width="4" stroke-linecap="round"/>
+</svg>

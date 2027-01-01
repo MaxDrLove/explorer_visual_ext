@@ -1,0 +1,87 @@
+cmake_minimum_required(VERSION 3.28)
+project(explorer_visual_ext VERSION 1.0 LANGUAGES C CXX)
+if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+  message(FATAL_ERROR "Use MSVC x64 and the Windows 11 SDK")
+endif()
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+option(ENABLE_EXTRA_CODECS "Build reserved image format descriptors" OFF)
+option(ENABLE_EXTRA_3D "Build reserved 3D format descriptors" OFF)
+option(ENABLE_EBOOK "Build reserved document format descriptors" OFF)
+
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag("/std:c++23" HAS_STD_23)
+if(HAS_STD_23)
+  set(CMAKE_CXX23_STANDARD_COMPILE_OPTION "/std:c++23")
+else()
+  check_cxx_compiler_flag("/std:c++23preview" HAS_STD_PREVIEW)
+  if(NOT HAS_STD_PREVIEW)
+    message(FATAL_ERROR "Update MSVC v143 to a version with /std:c++23preview")
+  endif()
+  set(CMAKE_CXX23_STANDARD_COMPILE_OPTION "/std:c++23preview")
+endif()
+
+include(FetchContent)
+function(headers name repo revision)
+  FetchContent_Declare(${name}
+    URL "https://codeload.github.com/${repo}/zip/${revision}"
+    SOURCE_SUBDIR header_only)
+  FetchContent_MakeAvailable(${name})
+  set(${name}_SOURCE_DIR "${${name}_SOURCE_DIR}" PARENT_SCOPE)
+endfunction()
+headers(wil microsoft/wil b6ec76a2d9a609897f25a7fa0a0bdf4238e94e35)
+headers(stb nothings/stb 21866938dc8288aec83f31bb02e655a0d3847cd7)
+headers(json nlohmann/json 65ee68451d8eb2b5f3a30b410476ab83deb3289b)
+FetchContent_Declare(miniz URL https://codeload.github.com/richgel999/miniz/zip/174573d60290f447c13a2b1b3405de2b96e27d6c)
+FetchContent_MakeAvailable(miniz)
+target_compile_definitions(miniz PUBLIC MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
+
+add_library(visual_core STATIC
+  src/core/registry.cpp src/core/language.cpp src/core/graphics.cpp src/core/svg.cpp
+  src/core/raster.cpp src/core/raw.cpp src/core/model.cpp src/core/text.cpp)
+target_include_directories(visual_core PUBLIC src/core)
+target_include_directories(visual_core SYSTEM PUBLIC "${wil_SOURCE_DIR}/include"
+  PRIVATE "${stb_SOURCE_DIR}" "${json_SOURCE_DIR}/single_include")
+target_compile_definitions(visual_core PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN
+  _WIN32_WINNT=0x0A00 WINVER=0x0A00 PRIVATE
+  ENABLE_EXTRA_CODECS=$<BOOL:${ENABLE_EXTRA_CODECS}>
+  ENABLE_EXTRA_3D=$<BOOL:${ENABLE_EXTRA_3D}> ENABLE_EBOOK=$<BOOL:${ENABLE_EBOOK}>)
+target_link_libraries(visual_core PUBLIC ole32 uuid windowscodecs shlwapi
+  d2d1 dwrite d3d11 dxgi xmllite advapi32 PRIVATE miniz)
+target_precompile_headers(visual_core PRIVATE src/core/core.h)
+
+add_library(explorer_visual_ext SHARED src/shell/server.cpp src/shell/registration.cpp
+  src/shell/explorer_visual_ext.def)
+target_link_libraries(explorer_visual_ext PRIVATE visual_core propsys shell32 comctl32 msimg32)
+add_executable(eve-cli src/cli/main.cpp)
+target_include_directories(eve-cli SYSTEM PRIVATE "${json_SOURCE_DIR}/single_include")
+target_link_libraries(eve-cli PRIVATE visual_core)
+enable_testing()
+add_executable(visual_core_tests tests/core_tests.cpp)
+target_link_libraries(visual_core_tests PRIVATE visual_core miniz)
+add_test(NAME visual_core_tests COMMAND visual_core_tests)
+file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/test-profile/ExplorerVisualExt/config.json"
+  CONTENT "{ \"language\": \"fr\", \".rs\": false, \".md\": true }\n")
+add_test(NAME visual_cli_tests COMMAND "${CMAKE_COMMAND}" "-DCLI=$<TARGET_FILE:eve-cli>"
+  -P "${CMAKE_SOURCE_DIR}/tests/cli_tests.cmake")
+add_executable(visual_shell_tests tests/shell_tests.cpp)
+target_include_directories(visual_shell_tests PRIVATE src/shell)
+target_link_libraries(visual_shell_tests PRIVATE visual_core propsys)
+add_dependencies(visual_shell_tests explorer_visual_ext)
+add_test(NAME visual_shell_tests COMMAND "${CMAKE_COMMAND}"
+  "-DTEST_EXE=$<TARGET_FILE:visual_shell_tests>" "-DDLL=$<TARGET_FILE:explorer_visual_ext>"
+  -P "${CMAKE_SOURCE_DIR}/tests/shell_tests.cmake")
+set_tests_properties(visual_shell_tests visual_cli_tests PROPERTIES
+  ENVIRONMENT "LOCALAPPDATA=${CMAKE_BINARY_DIR}/test-profile")
+foreach(target visual_core explorer_visual_ext eve-cli visual_core_tests visual_shell_tests)
+  target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus /Zc:preprocessor)
+endforeach()
+install(TARGETS explorer_visual_ext eve-cli RUNTIME DESTINATION .)
+foreach(dep wil stb miniz)
+  install(FILES "${${dep}_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME "${dep}.txt")
+endforeach()
+install(FILES "${json_SOURCE_DIR}/LICENSE.MIT" DESTINATION licenses RENAME json.txt)

@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="336" viewBox="0 0 1200 336" role="img" aria-labelledby="title desc">
+  <title id="title">Explorer Visual Ext</title>
+  <desc id="desc">Native thumbnails and previews for Windows 11. Three overlapping cards show source code, a mountain landscape and a shaded 3D mesh.</desc>
+  <defs>
+    <linearGradient id="night" x2="1" y2=".4">
+      <stop stop-color="#080f21"/>
+      <stop offset=".62" stop-color="#102342"/>
+      <stop offset="1" stop-color="#102c46"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop stop-color="#298bb9" stop-opacity=".58"/>
+      <stop offset="1" stop-color="#2363a7" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sky" x2=".3" y2="1">
+      <stop stop-color="#2447af"/>
+      <stop offset=".52" stop-color="#7284f9"/>
+      <stop offset="1" stop-color="#ffbaae"/>
+    </linearGradient>
+    <linearGradient id="ice" x2=".9" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#94e8f5"/>
+    </linearGradient>
+    <linearGradient id="lake" x2="0" y2="1">
+      <stop stop-color="#7ff3e3"/>
+      <stop offset="1" stop-color="#319ddd"/>
+    </linearGradient>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.25" fill="#8de4ff" opacity=".23"/>
+    </pattern>
+    <clipPath id="frame"><rect width="1200" height="336" rx="24"/></clipPath>
+    <clipPath id="photo"><rect width="178" height="160" rx="13"/></clipPath>
+  </defs>
+
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="336" fill="url(#night)"/>
+    <ellipse cx="928" cy="166" rx="452" ry="324" fill="url(#halo)"/>
+    <path d="M740 0H1200V336H580Z" fill="url(#grid)"/>
+    <g fill="none" stroke="#8ce7ff" stroke-opacity=".17">
+      <ellipse cx="940" cy="166" rx="342" ry="104" transform="rotate(-23 940 166)"/>
+      <circle cx="935" cy="170" r="247"/>
+      <circle cx="935" cy="170" r="198"/>
+    </g>
+    <g fill="#79efe1">
+      <circle cx="704" cy="82" r="4"/>
+      <circle cx="1155" cy="86" r="3"/>
+      <path d="M653 239h14m-7-7v14m481 7h18m-9-9v18" fill="none" stroke="#79efe1" stroke-width="2"/>
+    </g>
+
+    <g font-family="Segoe UI, Arial, sans-serif">
+      <g transform="translate(62 60)">
+        <path d="M0 7Q0 2 5 2H18L25 9H42Q47 9 47 14V33Q47 38 42 38H5Q0 38 0 33Z" fill="#528cff"/>
+        <path d="M0 18H48L43 34Q42 38 37 38H5Q0 38 0 33Z" fill="#78f0da"/>
+        <path d="M8 24H31M8 30H23" stroke="#122948" stroke-width="3" stroke-linecap="round"/>
+      </g>
+      <text x="126" y="87" font-weight="600" font-size="17" letter-spacing="3.3" fill="#8df3e1">WINDOWS 11  /  x64</text>
+      <text x="58" y="176" font-size="67" font-weight="700" letter-spacing="-2.6" fill="#f4f9ff">Explorer Visual <tspan fill="#81eedd">Ext</tspan></text>
+      <text x="63" y="224" font-size="24" fill="#c8d9f2">Native thumbnails and previews for File Explorer</text>
+      <text x="64" y="276" font-size="16" font-family="Consolas, monospace" letter-spacing="1.1" fill="#97b9e6">C++23  ·  Win32 / COM  ·  Direct2D  ·  WIC</text>
+    </g>
+
+    <g transform="translate(700 98) rotate(-12 76 86)">
+      <rect width="152" height="179" rx="16" fill="#102039" stroke="#568cb9" stroke-width="2"/>
+      <g fill="none" stroke-linecap="round" stroke-width="6">
+        <path d="M33 25L21 36L33 47M66 25L78 36L66 47M54 22L45 50" stroke="#80f0db"/>
+        <path d="M22 75H48M22 127H55" stroke="#b394fc"/>
+        <path d="M62 75H116M38 92H63M38 110H80M22 146H88" stroke="#8bbaff"/>
+        <path d="M77 92H99M94 110H117" stroke="#ffc28f"/>
+      </g>
+    </g>
+    <g transform="translate(984 87) rotate(12 76 86)">
+      <rect width="152" height="179" rx="16" fill="#112846" stroke="#5395ba" stroke-width="2"/>
+      <path d="M78 26L130 59V115L78 147L26 115V59Z" fill="#2373cf"/>
+      <path d="M78 26L130 59L78 89L26 59Z" fill="#a1f1ff"/>
+      <path d="M26 59L78 89V147L26 115Z" fill="#5bc0f7"/>
+      <path d="M78 26V89L130 59ZM26 59L78 147V89Z" fill="#3889d7" opacity=".38"/>
+      <path d="M78 26L130 59V115L78 147L26 115V59ZM26 59L78 89L130 59M78 89V147" fill="none" stroke="#d4f5ff" stroke-width="1.5"/>
+    </g>
+    <g transform="translate(815 51)">
+      <rect x="-5" y="11" width="212" height="233" rx="24" fill="#06182c" opacity=".45"/>
+      <rect width="202" height="232" rx="22" fill="url(#ice)"/>
+      <g transform="translate(12 12)" clip-path="url(#photo)">
+        <rect width="178" height="160" fill="url(#sky)"/>
+        <circle cx="124" cy="58" r="24" fill="#ffedbc"/>
+        <path d="M0 113L42 55L91 103L113 82L142 102L178 75V160H0Z" fill="#364eb5"/>
+        <path d="M42 55L23 81L39 73L47 84L51 74L64 77Z" fill="#d1f4ff"/>
+        <path d="M0 114L31 96L67 114L143 87L178 98V160H0Z" fill="#183875"/>
+        <path d="M0 120H178V160H0Z" fill="url(#lake)"/>
+        <path d="M0 114L70 128L0 146ZM178 111L114 123L178 134Z" fill="#102e56"/>
+        <path d="M92 129H115M72 139H103M100 150H140" stroke="#dbfffb" stroke-width="3" stroke-linecap="round"/>
+      </g>
+      <text x="20" y="210" font-family="Consolas, monospace" font-size="21" font-weight="bold" fill="#0f355d">ridge.svg</text>
+      <circle cx="173" cy="202" r="8" fill="#168779"/>
+      <path d="M169 202L172 205L177 199" fill="none" stroke="white" stroke-width="2"/>
+    </g>
+  </g>
+</svg>

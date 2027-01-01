@@ -1,0 +1,6 @@
+LIBRARY explorer_visual_ext
+EXPORTS
+    DllGetClassObject=EveGetClassObject PRIVATE
+    DllCanUnloadNow=EveCanUnloadNow PRIVATE
+    DllRegisterServer PRIVATE
+    DllUnregisterServer PRIVATE
