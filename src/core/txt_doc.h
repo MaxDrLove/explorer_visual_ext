@@ -62,6 +62,6 @@ struct Shown {
     std::vector<uint32_t> map;
     View view;
 };
-// Prepares `raw` for drawing and moves the offsets of `spans` accordingly.
-void show(View raw, std::vector<syntax::Span>& spans, Shown& out);
+// Prepares `raw` for drawing and moves the offsets of `spans` accordingly; a line longer than `limit` characters is cut.
+void show(View raw, std::vector<syntax::Span>& spans, Shown& out, size_t limit = columnLimit);
 }
