@@ -7,8 +7,10 @@
 
 namespace eve::syntax {
 using View = std::wstring_view;
+// link: URLs and e-mail addresses of plain text. muted: punctuation that only structures the text (path separators,
+// line continuations).
 enum class Kind : uint8_t {
-    plain, keyword, type, string, number, comment, function, property, heading, added, removed
+    plain, keyword, type, string, number, comment, function, property, heading, added, removed, link, muted
 };
 struct Span {
     uint32_t start, length;
@@ -18,6 +20,9 @@ struct Grammar;
 // Unknown extensions map to a grammar that leaves the text uncoloured.
 const Grammar& grammarFor(std::string_view extension);
 [[nodiscard]] bool highlighted(std::string_view extension);
+// True for the formats whose lines are prose or settings (text, ini, registry and batch files): a page wraps their long
+// lines instead of clipping them, and the lexer reads more of each line.
+[[nodiscard]] bool wraps(const Grammar& grammar);
 
 // Lines must be fed in order: block comments, triple-quoted strings, code fences, here-documents and
 // multi-line tags are carried from one line to the next. A Lexer can be copied to checkpoint that state.
@@ -36,6 +41,8 @@ class Lexer {
     void yaml(View s, std::vector<Span>& out);
     void ini(View s, std::vector<Span>& out);
     void rdp(View s, std::vector<Span>& out);
+    void reg(View s, bool more, std::vector<Span>& out);
+    void prose(View s, View next, std::vector<Span>& out);
     void markdown(View s, View next, std::vector<Span>& out);
     void markup(View s, std::vector<Span>& out);
     void css(View s, std::vector<Span>& out);

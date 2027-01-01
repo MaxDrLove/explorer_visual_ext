@@ -20,8 +20,9 @@ struct Sample {
 };
 
 std::string_view name(Kind kind) {
-    constexpr std::string_view names[]{"plain", "keyword", "type", "string", "number", "comment", "function",
-                                       "property", "heading", "added", "removed"};
+    constexpr std::string_view names[]{"plain",    "keyword", "type",    "string", "number", "comment",
+                                       "function", "property", "heading", "added",  "removed", "link",
+                                       "muted"};
     return names[static_cast<size_t>(kind)];
 }
 std::string narrow(std::wstring_view s) {
@@ -385,8 +386,8 @@ EVE_TEST(text_lexer_config_and_devops_languages) {
         {".zsh", {L"autoload -Uz compinit && compinit # z", L"for f in *.txt; do echo $f; done"},
          {{0, L"# z", Kind::comment}, {1, L"for", Kind::keyword}, {1, L"do", Kind::keyword}, {1, L"done", Kind::keyword}}},
         {".cmd", {L"@echo off", L"rem comment", L"set NAME=World", L"echo Hello %NAME%", L"if exist x.txt goto :end", L":end"},
-         {{0, L"echo", Kind::keyword}, {1, L"rem comment", Kind::comment}, {2, L"set", Kind::keyword},
-          {3, L"%NAME%", Kind::property}, {4, L"if", Kind::keyword}, {4, L"goto", Kind::keyword}}},
+         {{0, L"echo", Kind::type}, {1, L"rem comment", Kind::comment}, {2, L"set", Kind::type},
+          {3, L"%NAME%", Kind::function}, {4, L"if", Kind::keyword}, {4, L"goto", Kind::keyword}}},
         {".properties", {L"# comment", L"app.name=Demo", L"app.path = C:\\tmp", L"! bang"},
          {{0, L"# comment", Kind::comment}, {1, L"app.name", Kind::property}, {3, L"! bang", Kind::comment}}},
         {".conf", {L"# nginx", L"worker_processes 4;", L"[section]", L"key = value ; tail"},
@@ -414,6 +415,162 @@ EVE_TEST(text_lexer_remote_desktop_files) {
     });
     // A single line never carries anything over to the next one.
     CHECK(kind(".rdp", {L"a:b:c", L"x:i:1"}, 1, L"1") == Kind::number);
+}
+
+EVE_TEST(text_lexer_registry_files) {
+    run({
+        {".reg",
+         {L"Windows Registry Editor Version 5.00", L"", L"[HKEY_CURRENT_USER\\Software\\Acme\\Tool]", L"@=\"default\"",
+          LR"("Path"="C:\\Program Files\\Tool \"x\"")", L"\"Enabled\"=dword:00000001",
+          L"\"Big\"=qword:00000000000000ff", L"\"Blob\"=hex:de,ad,be,ef", L"\"Multi\"=hex(7):41,00,42,00,\\",
+          L"  43,00,00,00,00,00", L"\"Gone\"=-", L"[-HKEY_CURRENT_USER\\Software\\Old]", L"; a comment",
+          L"[HKEY_CLASSES_ROOT\\.txt]"},
+         {{0, L"Windows Registry Editor", Kind::keyword}, {2, L"HKEY_CURRENT_USER", Kind::type},
+          {2, L"\\", Kind::muted}, {2, L"Software", Kind::heading}, {2, L"Acme", Kind::heading},
+          {2, L"Tool", Kind::function}, {3, L"@", Kind::property}, {3, L"\"default\"", Kind::string},
+          {4, L"\"Path\"", Kind::property}, {4, L"C:", Kind::string}, {4, L"x", Kind::string},
+          {5, L"\"Enabled\"", Kind::property}, {5, L"dword:", Kind::type}, {5, L"00000001", Kind::number},
+          {6, L"qword:", Kind::type}, {6, L"00000000000000ff", Kind::number}, {7, L"hex:", Kind::type},
+          {7, L"de,ad,be,ef", Kind::number}, {8, L"hex(7):", Kind::type}, {8, L"41,00,42,00,", Kind::number},
+          {8, L"\\", Kind::muted}, {9, L"43,00,00,00,00,00", Kind::number}, {10, L"\"Gone\"", Kind::property},
+          {10, L"-", Kind::removed}, {11, L"[-HKEY_CURRENT_USER\\Software\\Old]", Kind::removed},
+          {12, L"; a comment", Kind::comment}, {13, L"HKEY_CLASSES_ROOT", Kind::type},
+          {13, L".txt", Kind::function}}},
+        {".reg", {L"REGEDIT4", L"[HKLM\\SOFTWARE\\Acme]", L"\"Version\"=\"1.0\""},
+         {{0, L"REGEDIT4", Kind::keyword}, {1, L"HKLM", Kind::type}, {1, L"Acme", Kind::function},
+          {2, L"\"1.0\"", Kind::string}}},
+    });
+}
+
+// A hex value goes on while its lines end with a backslash; a lexer that only skims the earlier lines must agree.
+EVE_TEST(text_lexer_registry_hex_continues_over_lines) {
+    const Lines lines{L"\"Multi\"=hex:41,00,\\", L"  42,00,\\", L"  43,00", L"\"Next\"=dword:00000002", L"  9,9"};
+    const auto whole = lex(".reg", lines);
+    CHECK(kindIn(whole[1], 2) == Kind::number);
+    CHECK(kindIn(whole[2], 2) == Kind::number);
+    CHECK(kindIn(whole[3], 0) == Kind::property);
+    CHECK(kindIn(whole[4], 2) == Kind::plain);
+
+    syntax::Lexer lexer(syntax::grammarFor(".reg"));
+    lexer.skim(lines[0]);
+    CHECK(lexer.carries(lines[1]));
+    lexer.skim(lines[1]);
+    CHECK(lexer.carries(lines[2]));
+    lexer.skim(lines[2]);
+    CHECK(!lexer.carries(lines[3]));
+    std::vector<syntax::Span> spans;
+    lexer.line(lines[3], spans);
+    CHECK(!spans.empty() && spans[0].kind == Kind::property);
+
+    // Only a hex value can continue; a string that happens to end with a backslash cannot.
+    syntax::Lexer other(syntax::grammarFor(".reg"));
+    other.skim(L"\"Dir\"=\"C:\\\\\"");
+    CHECK(!other.carries(L"  43,00"));
+}
+
+EVE_TEST(text_lexer_settings_files) {
+    run({
+        {".ini",
+         {L"; php.ini", L"[PHP]", L"engine = On", L"memory_limit = 128M", L"display_errors=Off ; hide them",
+          L"error_log = \"C:\\logs\\php.log\"", L"precision = 14", L"[remote \"origin\"]",
+          L"url = https://example.org/acme/tool.git", L"color = #ff8800",
+          L"clsid = {00000000-0000-0000-C000-000000000046}", L"root = %SystemRoot%\\system32", L"home = ${HOME}/bin",
+          L"items[] = 3", L"version = 1.2.3", L"# hash comment", L"path = C:\\Tools\\bin # tools"},
+         {{0, L"; php.ini", Kind::comment}, {1, L"[PHP]", Kind::heading}, {2, L"engine", Kind::property},
+          {2, L"On", Kind::keyword}, {3, L"memory_limit", Kind::property}, {3, L"128M", Kind::number},
+          {4, L"display_errors", Kind::property}, {4, L"Off", Kind::keyword}, {4, L"; hide them", Kind::comment},
+          {5, L"\"C:\\logs\\php.log\"", Kind::string}, {6, L"14", Kind::number},
+          {7, L"[remote \"origin\"]", Kind::heading}, {8, L"https://example.org/acme/tool.git", Kind::string},
+          {9, L"#ff8800", Kind::number}, {10, L"{00000000-0000-0000-C000-000000000046}", Kind::number},
+          {11, L"%SystemRoot%", Kind::function}, {11, L"\\system32", Kind::string}, {12, L"${HOME}", Kind::function},
+          {13, L"items[]", Kind::property}, {13, L"3", Kind::number}, {14, L"1.2.3", Kind::number},
+          {15, L"# hash comment", Kind::comment}, {16, L"C:\\Tools\\bin", Kind::string},
+          {16, L"# tools", Kind::comment}}},
+        {".inf", {L"[Version]", L"Signature=\"$Windows NT$\"", L"DriverVer=06/21/2006,10.0.19041.1", L"[Strings]",
+                  L"Mfg = \"Acme\" ; maker"},
+         {{0, L"[Version]", Kind::heading}, {1, L"Signature", Kind::property}, {1, L"Windows", Kind::string},
+          {2, L"DriverVer", Kind::property}, {3, L"[Strings]", Kind::heading}, {4, L"Mfg", Kind::property},
+          {4, L"\"Acme\"", Kind::string}, {4, L"; maker", Kind::comment}}},
+        {".gitconfig", {L"[core]", L"\tautocrlf = true", L"[alias]", L"\tco = checkout"},
+         {{0, L"[core]", Kind::heading}, {1, L"autocrlf", Kind::property}, {1, L"true", Kind::keyword},
+          {3, L"co", Kind::property}}},
+        {".desktop", {L"[Desktop Entry]", L"Name=Editor", L"Exec=editor --new %U", L"Terminal=false"},
+         {{0, L"[Desktop Entry]", Kind::heading}, {1, L"Name", Kind::property}, {2, L"%U", Kind::function},
+          {3, L"false", Kind::keyword}}},
+        {".toml", {L"[package]", L"name = \"eve\"", L"edition = 2021", L"[[bin]]", L"default = true",
+                   L"tags = [\"a\", \"b\"]  # list"},
+         {{0, L"[package]", Kind::heading}, {1, L"name", Kind::property}, {1, L"\"eve\"", Kind::string},
+          {2, L"2021", Kind::number}, {3, L"[[bin]]", Kind::heading}, {4, L"true", Kind::keyword},
+          {5, L"tags", Kind::property}, {5, L"\"b\"", Kind::string}, {5, L"# list", Kind::comment}}},
+        {".editorconfig", {L"root = true", L"[*.{js,py}]", L"indent_size = 4"},
+         {{1, L"[*.{js,py}]", Kind::heading}, {2, L"indent_size", Kind::property}, {2, L"4", Kind::number}}},
+        {".properties", {L"app.path = C:\\tmp", L"greeting = Hello, \\", L"    World"},
+         {{0, L"C:\\tmp", Kind::string}, {1, L"\\", Kind::muted}}},
+        {".env", {L"# secrets", L"export API_KEY=\"abc-123\"", L"URL=https://example.org/x"},
+         {{0, L"# secrets", Kind::comment}, {1, L"\"abc-123\"", Kind::string},
+          {2, L"https://example.org/x", Kind::string}}},
+    });
+    // A colon inside a value or a host address never makes a key.
+    CHECK(kind(".ini", {L"127.0.0.1:8080"}, 0, L"127.0.0.1:8080") != Kind::property);
+    CHECK(kind(".cfg", {L"path: C:\\dir"}, 0, L"path") == Kind::property);
+}
+
+EVE_TEST(text_lexer_batch_files) {
+    run({
+        {".bat",
+         {L"@echo off", L"setlocal enabledelayedexpansion", L"rem ---- build script ----", L":: another comment",
+          L"set \"OUT=%~dp0build\"", L"set /a COUNT=COUNT+1", L"if not exist \"%OUT%\" mkdir \"%OUT%\"",
+          L"for %%i in (*.txt) do echo %%i", L"call :log \"starting %1\"", L"copy a.txt b.txt >nul 2>&1",
+          L"if errorlevel 1 goto :fail", L"echo !COUNT! done", L"goto :eof", L":log", L"exit /b 0"},
+         {{0, L"@", Kind::keyword}, {0, L"echo", Kind::type}, {0, L"off", Kind::keyword},
+          {1, L"setlocal", Kind::type}, {1, L"enabledelayedexpansion", Kind::keyword},
+          {2, L"rem ---- build script ----", Kind::comment}, {3, L":: another comment", Kind::comment},
+          {4, L"set", Kind::type}, {4, L"OUT", Kind::property}, {4, L"%~dp0", Kind::function},
+          {4, L"build", Kind::string}, {5, L"set", Kind::type}, {5, L"/a", Kind::property},
+          {5, L"COUNT", Kind::property}, {5, L"1", Kind::number}, {6, L"if", Kind::keyword},
+          {6, L"not", Kind::keyword}, {6, L"exist", Kind::keyword}, {6, L"%OUT%", Kind::function},
+          {6, L"mkdir", Kind::type}, {7, L"for", Kind::keyword}, {7, L"%%i", Kind::function},
+          {7, L"in", Kind::keyword}, {7, L"do", Kind::keyword}, {7, L"echo", Kind::type},
+          {8, L"call", Kind::keyword}, {8, L":log", Kind::function}, {8, L"%1", Kind::function},
+          {9, L"copy", Kind::type}, {10, L"if", Kind::keyword}, {10, L"errorlevel", Kind::keyword},
+          {10, L"goto", Kind::keyword}, {10, L":fail", Kind::function}, {11, L"echo", Kind::type},
+          {11, L"!COUNT!", Kind::function}, {12, L"goto", Kind::keyword}, {12, L":eof", Kind::function},
+          {13, L":log", Kind::function}, {14, L"exit", Kind::keyword}, {14, L"/b", Kind::property},
+          {14, L"0", Kind::number}}},
+        {".cmd", {L"if \"%1\"==\"\" (", L"    echo no argument",  L") else (", L"    echo got %*", L")"},
+         {{0, L"if", Kind::keyword}, {0, L"==", Kind::keyword}, {1, L"echo", Kind::type},
+          {1, L"no argument", Kind::plain}, {2, L"else", Kind::keyword}, {3, L"%*", Kind::function}}},
+    });
+}
+
+EVE_TEST(text_lexer_plain_text_documents) {
+    run({
+        {".txt",
+         {L"Project Title", L"=============", L"", L"Author: Jane Doe <jane@example.com>",
+          L"Homepage: https://example.org/tool.", L"", L"INSTALLATION", L"",
+          L"- Run the installer, then see \"the docs\" for 3 options.", L"1. Unpack archive.zip",
+          L"TODO: write more documentation", L"# a comment-like line", L"----------",
+          L"Version 2.0 released on 2024-05-01 (see www.example.org).", L"Auteur : Jean",
+          L"This is just a sentence."},
+         {{0, L"Project Title", Kind::heading}, {1, L"=============", Kind::muted}, {3, L"Author", Kind::property},
+          {3, L"jane@example.com", Kind::link}, {4, L"Homepage", Kind::property},
+          {4, L"https://example.org/tool", Kind::link}, {6, L"INSTALLATION", Kind::heading},
+          {8, L"-", Kind::property}, {8, L"\"the docs\"", Kind::string}, {8, L"3", Kind::number},
+          {9, L"1.", Kind::property}, {10, L"TODO", Kind::keyword}, {11, L"# a comment-like line", Kind::comment},
+          {12, L"----------", Kind::muted}, {13, L"2.0", Kind::number}, {13, L"2024-05-01", Kind::number},
+          {13, L"www.example.org", Kind::link}, {14, L"Auteur", Kind::property}, {15, L"sentence", Kind::plain}}},
+    });
+    // Sentence punctuation and an unmatched bracket stay out of a link; a bracket pair inside it stays in.
+    const auto linked = [](std::wstring_view text) {
+        const auto spans = lex(".txt", {text});
+        for (const auto& span : spans[0])
+            if (span.kind == Kind::link) return std::wstring(text.substr(span.start, span.length));
+        return std::wstring();
+    };
+    CHECK(linked(L"(see https://example.org/a_(b)).") == L"https://example.org/a_(b)");
+    CHECK(linked(L"Mail me: bob@example.org, thanks") == L"bob@example.org");
+    CHECK(linked(L"the @handle and a user@host").empty());
+    CHECK(kind(".txt", {L"x = a@b"}, 0, L"a@b") == Kind::plain);
 }
 
 EVE_TEST(text_lexer_document_languages) {
