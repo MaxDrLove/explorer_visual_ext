@@ -177,7 +177,7 @@ std::span<const IFormatHandler* const> HandlerRegistry::handlers() {
     static const IFormatHandler* const all[]{
         &vectorSvg(), &rasterExt(), &rawExif(), &model3D(), &codeText(), &archiveList(), &iconFile(),
         &structuredDoc(), &packedArchive(), &compressedStream(), &zipImage(), &binaryThumb(), &paletteFile(),
-        &fontFile(), &dataFile(), &richDocument(),
+        &fontFile(), &dataFile(), &richDocument(), &spreadsheet(),
 #if ENABLE_EXTRA_CODECS
         &systemCodec(), &rasterExtra(), &postScript(), &paintApp(),
 #endif
