@@ -14,7 +14,9 @@ using css::trim;
 constexpr std::wstring_view kDefaultFamily = L"\"Segoe UI\", sans-serif";
 constexpr float kMediumFont = 13.f;
 constexpr size_t kMaxInterned = 4096;
-constexpr size_t kMaxVariables = 1024;
+constexpr size_t kMaxVariables = 128;
+constexpr size_t kMaxVariableChars = 16 * 1024;   // characters of names and values one element's custom properties may hold
+constexpr size_t kMaxVariableMaps = 1024;         // elements that may define custom properties of their own
 
 bool is(std::wstring_view text, std::string_view keyword) noexcept { return equalsNoCase(text, keyword); }
 bool isBlank(std::wstring_view text) noexcept {
@@ -74,9 +76,9 @@ sup { font-size: .78em; vertical-align: super }
 hr { margin: 8px 0; border: 0; border-top: 1px solid $rule; height: 0 }
 img { max-width: 100% }
 table { display: table; border-spacing: 2px; text-indent: 0 }
-thead, tfoot, tbody { display: table-row-group }
-tr { display: table-row }
-td, th { display: table-cell; padding: 2px 5px }
+thead, tfoot, tbody { display: table-row-group; vertical-align: middle }
+tr { display: table-row; vertical-align: inherit }
+td, th { display: table-cell; padding: 2px 5px; vertical-align: inherit }
 th { text-align: center }
 caption { display: table-caption; text-align: center }
 summary { list-style-type: disclosure-open; padding-left: 1.3em }
@@ -390,8 +392,8 @@ std::optional<Argb> gradientColor(std::wstring_view value, bool dark) {
 
 class Applier {
 public:
-    Applier(Style& style, const Style& parent, const Style& initial, const Environment& environment, float rootFont)
-        : style_(style), parent_(parent), initial_(initial), env_(environment), root_(rootFont), em_(parent.fontSize) {}
+    Applier(Style& style, const Style& parent, const Style& initial, const Environment& environment, float rootFont, size_t& variableMaps)
+        : style_(style), parent_(parent), initial_(initial), env_(environment), root_(rootFont), em_(parent.fontSize), maps_(variableMaps) {}
 
     void useOwnFontSize() noexcept { em_ = style_.fontSize; }
 
@@ -463,11 +465,17 @@ private:
         return parent_.vars ? *parent_.vars : none;
     }
     void defineVariable(const std::string& name, const std::wstring& value) {
-        if (value.size() > 8192) return;
+        if (value.size() > 4096) return;
         if (!own_) {
+            if (maps_ >= kMaxVariableMaps) return;
+            ++maps_;
             own_ = parent_.vars ? *parent_.vars : css::VarMap{};
         }
         if (own_->size() >= kMaxVariables && !own_->contains(name)) return;
+        size_t chars = name.size() + value.size();
+        for (const auto& [key, text] : *own_)
+            if (key != name) chars += key.size() + text.size();
+        if (chars > kMaxVariableChars) return;
         (*own_)[name] = value;
     }
 
@@ -934,6 +942,7 @@ private:
     float root_;
     float em_;
     std::optional<css::VarMap> own_;
+    size_t& maps_;
     bool positioned_{}, offscreen_{};
 };
 
@@ -1046,7 +1055,7 @@ Style StyleEngine::compute(int32_t index, const Style& parent) {
     std::stable_sort(scratch_.begin(), scratch_.end(), [](const css::Match& a, const css::Match& b) { return a.key < b.key; });
 
     const Style base = initial();
-    Applier applier(style, parent, base, environment_, rootFont_);
+    Applier applier(style, parent, base, environment_, rootFont_, variableMaps_);
     for (const auto& match : scratch_) applier.apply(*match.declaration, true);
     applier.useOwnFontSize();
     for (const auto& match : scratch_) applier.apply(*match.declaration, false);

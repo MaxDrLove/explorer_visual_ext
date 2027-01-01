@@ -110,8 +110,17 @@ std::vector<float> columnWidths(const Grid& grid, float available) {
         for (size_t c = 0; c < count; ++c)
             if (!share[c]) width[c] = grid.min[c] + (grid.max[c] - grid.min[c]) * t;
     } else {
+        // Even the narrowest layout does not fit: the widest columns give way first, so short words stay whole.
+        std::vector<size_t> order;
         for (size_t c = 0; c < count; ++c)
-            if (!share[c]) width[c] = lows > 0 ? std::max(1.f, rest * grid.min[c] / lows) : rest / static_cast<float>(count);
+            if (!share[c]) order.push_back(c);
+        std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return grid.min[a] < grid.min[b]; });
+        float left = std::max(rest, 0.f);
+        for (size_t i = 0; i < order.size(); ++i) {
+            const size_t c = order[i];
+            width[c] = std::max(1.f, std::min(grid.min[c], left / static_cast<float>(order.size() - i)));
+            left = std::max(0.f, left - width[c]);
+        }
     }
     float total = 0;
     for (const float w : width) total += w;

@@ -710,6 +710,7 @@ private:
 
         const auto buildRow = [&](const Node& rowNode, int32_t rowView, const Style& rowStyle, Argb groupBackground) {
             if (cells >= kMaxTableCells) { cut_ = true; return; }
+            const size_t firstPlaced = placed.size();
             uint32_t col = 0;
             int32_t cursor = views_[static_cast<size_t>(rowView)].firstChild;
             for (const auto& child : rowNode.children) {
@@ -741,6 +742,14 @@ private:
                 placed.push_back(cell.get());
                 table->children.push_back(std::move(cell));
             }
+            if (style.collapse && placed.size() > firstPlaced) {
+                for (size_t i = firstPlaced; i < placed.size(); ++i) {
+                    adoptEdge(*placed[i]->style, 0, rowStyle);
+                    adoptEdge(*placed[i]->style, 2, rowStyle);
+                }
+                adoptEdge(*placed[firstPlaced]->style, 3, rowStyle);
+                adoptEdge(*placed.back()->style, 1, rowStyle);
+            }
             for (auto& c : carry) if (c > 0) --c;
             ++rows;
         };
@@ -765,6 +774,8 @@ private:
             }
             case Display::rowGroup: {
                 int32_t inner = views_[static_cast<size_t>(index)].firstChild;
+                const size_t firstPlaced = placed.size();
+                const uint32_t firstRow = rows;
                 for (const auto& row : child->children) {
                     if (!row || row->isText()) continue;
                     if (inner < 0 || views_[static_cast<size_t>(inner)].node != row.get()) continue;
@@ -772,6 +783,12 @@ private:
                     inner = views_[static_cast<size_t>(inner)].next;
                     const Style rowStyle = engine_.compute(rowIndex, childStyle);
                     if (rowStyle.display == Display::row) buildRow(*row, rowIndex, rowStyle, childStyle.background);
+                }
+                if (style.collapse && rows > firstRow) {
+                    for (size_t i = firstPlaced; i < placed.size(); ++i) {
+                        if (placed[i]->cell.row == firstRow) adoptEdge(*placed[i]->style, 0, childStyle);
+                        if (placed[i]->cell.row + placed[i]->cell.rowSpan >= rows) adoptEdge(*placed[i]->style, 2, childStyle);
+                    }
                 }
                 break;
             }
@@ -783,6 +800,14 @@ private:
         if (style.collapse) collapseBorders(*table, placed, rows, cols);
         return table;
     }
+    // A row or row group draws no box of its own: with collapsed borders its edge borders join the cells along that edge.
+    static void adoptEdge(Style& target, int side, const Style& source) noexcept {
+        if (!drawsBorder(source, side) || source.borderWidth[side] <= target.borderWidth[side]) return;
+        target.borderWidth[side] = source.borderWidth[side];
+        target.borderStyle[side] = source.borderStyle[side];
+        target.borderColor[side] = source.borderColor[side];
+    }
+
     // border-collapse: adjacent cells share one border, the wider wins; the table's own border joins the edge cells.
     static void collapseBorders(Box& table, const std::vector<Box*>& cells, uint32_t rows, uint32_t cols) {
         if (cells.empty() || rows == 0 || cols == 0) return;

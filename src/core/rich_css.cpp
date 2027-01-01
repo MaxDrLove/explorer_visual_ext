@@ -1223,7 +1223,7 @@ void Sheet::collect(int32_t element, const std::vector<ElementView>& views, std:
 bool hasVar(std::wstring_view value) noexcept { return value.find(L"var(") != value.npos; }
 
 namespace {
-std::optional<std::wstring> substitute(std::wstring_view value, const VarMap& vars, int depth) {
+std::optional<std::wstring> substitute(std::wstring_view value, const VarMap& vars, int depth, int& steps) {
     if (depth > 8) return std::nullopt;
     std::wstring out;
     size_t i = 0;
@@ -1231,6 +1231,7 @@ std::optional<std::wstring> substitute(std::wstring_view value, const VarMap& va
         const auto at = value.find(L"var(", i);
         if (at == value.npos) { out.append(value.substr(i)); break; }
         if (at > 0 && isIdentChar(value[at - 1]) && value[at - 1] != L'-') { out.append(value.substr(i, at + 4 - i)); i = at + 4; continue; }
+        if (++steps > 2048) return std::nullopt;   // nested references can multiply: bound the total work
         out.append(value.substr(i, at - i));
         const auto close = scanTop(value, at + 4, L")");
         if (close >= value.size()) return std::nullopt;
@@ -1238,8 +1239,8 @@ std::optional<std::wstring> substitute(std::wstring_view value, const VarMap& va
         const auto comma = scanTop(inner, 0, L",");
         const auto name = narrowAscii(trim(inner.substr(0, comma)));
         std::optional<std::wstring> piece;
-        if (const auto it = vars.find(name); it != vars.end()) piece = substitute(it->second, vars, depth + 1);
-        if (!piece && comma < inner.size()) piece = substitute(trim(inner.substr(comma + 1)), vars, depth + 1);
+        if (const auto it = vars.find(name); it != vars.end()) piece = substitute(it->second, vars, depth + 1, steps);
+        if (!piece && comma < inner.size()) piece = substitute(trim(inner.substr(comma + 1)), vars, depth + 1, steps);
         if (!piece) return std::nullopt;
         out.append(*piece);
         if (out.size() > 16384) return std::nullopt;
@@ -1249,5 +1250,8 @@ std::optional<std::wstring> substitute(std::wstring_view value, const VarMap& va
 }
 }  // namespace
 
-std::optional<std::wstring> substituteVars(std::wstring_view value, const VarMap& vars) { return substitute(value, vars, 0); }
+std::optional<std::wstring> substituteVars(std::wstring_view value, const VarMap& vars) {
+    int steps = 0;
+    return substitute(value, vars, 0, steps);
+}
 }

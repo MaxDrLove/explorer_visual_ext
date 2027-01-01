@@ -217,13 +217,15 @@ void layoutBlock(Ctx& ctx, Box& box, float containing, float forced, bool centre
     const auto activeWidth = [&](float at, bool right) {
         float width = 0;
         for (const auto& f : floats)
-            if (f.right == right && f.bottom > at) width += f.width;
+            if (f.right == right && f.top <= at + .01f && f.bottom > at) width += f.width;
         return width;
     };
     (void)ctx.late();
 
     for (auto& owned : box.children) {
         Box& child = *owned;
+        const float probe = y + pending.value();   // where the child's border box starts, its own top margin aside
+        std::erase_if(floats, [probe](const FloatRect& f) { return f.bottom <= probe; });   // the cursor only moves down
         if (child.style && child.style->floating != Float::none) {
             resolveEdges(ctx, child, contentWidth);
             const Widths widths = intrinsicOf(ctx, child);
@@ -232,7 +234,7 @@ void layoutBlock(Ctx& ctx, Box& box, float containing, float forced, bool centre
             layoutBox(ctx, child, contentWidth, child.kind == BoxKind::replaced ? -1.f : std::max(0.f, target), false);
             const bool right = child.style->floating == Float::right;
             const float outerWidth = child.width + margins, outerHeight = child.height + child.margin[0] + child.margin[2];
-            float top = y + pending.value();
+            float top = probe;
             float usedLeft = activeWidth(top, false), usedRight = activeWidth(top, true);
             if (usedLeft + usedRight + outerWidth > contentWidth + .5f && (usedLeft + usedRight) > 0) {
                 for (const auto& f : floats) top = std::max(top, f.bottom);
@@ -245,7 +247,7 @@ void layoutBlock(Ctx& ctx, Box& box, float containing, float forced, bool centre
             continue;
         }
 
-        float left = activeWidth(y, false), right = activeWidth(y, true);
+        float left = activeWidth(probe, false), right = activeWidth(probe, true);
         float available = contentWidth - left - right;
         if (!floats.empty() && available < std::min(contentWidth * .4f, 160.f * ctx.scale)) {
             y = std::max(y, floatBottom);   // too narrow beside the floats: continue below them

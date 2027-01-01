@@ -116,6 +116,7 @@ private:
     css::Sheet author_;
     const css::Sheet* agent_{};
     float rootFont_{13};
+    size_t variableMaps_{};   // elements that got custom properties of their own: bounds the memory hostile CSS can claim
     std::vector<css::Match> scratch_;
 };
 
