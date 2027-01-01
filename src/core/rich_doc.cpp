@@ -1,13 +1,14 @@
 #include "graphics.h"
 #include "rich_box.h"
 #include "rich_doc.h"
+#include "rich_rtf.h"
 #include "txt_doc.h"
 #include <cstring>
 #include <mutex>
 #include <optional>
 
-// RichDocumentHandler: .md .markdown .html .htm drawn as formatted, script-free documents.
-//   parse (rich_html.cpp / rich_md.cpp) -> normalise -> buildPage -> layoutPage -> paintPage (rich_build/layout/paint.cpp)
+// RichDocumentHandler: .md .markdown .html .htm .rtf drawn as formatted, script-free documents.
+//   parse (rich_html.cpp / rich_md.cpp / rich_rtf.cpp) -> normalise -> buildPage -> layoutPage -> paintPage (rich_build/layout/paint.cpp)
 // The parsed tree and the last laid-out page live in Document::cache, so scrolling a preview only repaints.
 namespace eve {
 namespace {
@@ -56,6 +57,17 @@ struct Model {
 
 [[nodiscard]] bool isSpace(wchar_t c) noexcept {
     return c == L' ' || (c >= L'\t' && c <= L'\r') || c == 0x00A0 || (c >= 0x2000 && c <= 0x200B) || c == 0x3000;
+}
+
+// The cut-off note: RTF files are read further than the other formats because pictures sit inside them.
+[[nodiscard]] std::wstring_view truncationNote(const Document& doc) noexcept {
+    return doc.extension == ".rtf" ? L"First 8 MiB shown" : L"First 2 MiB shown";
+}
+
+// An RTF document begins with "{\rtf"; the reader tolerates blanks and junk before it, within the first KiB.
+[[nodiscard]] bool startsRtf(Bytes data) noexcept {
+    const std::string_view head(reinterpret_cast<const char*>(data.data()), std::min<size_t>(data.size(), 1024));
+    return head.contains("{\\rtf");
 }
 
 [[nodiscard]] bool isInline(std::string_view tag) noexcept {
@@ -143,11 +155,14 @@ Result<std::shared_ptr<Model>> modelOf(const Document& doc) {
     if (doc.cache) return std::static_pointer_cast<Model>(doc.cache);
     Buffer whole;
     Bytes bytes(doc.data);
+    // RTF files carry their pictures inline, so they may be read further than the text formats.
+    const bool rtf = doc.extension == ".rtf";
+    const size_t limit = rtf ? kMaxRtfInput : kMaxInput;
     bool tooLong = false;
     if (doc.stream) {
         const uint64_t size = doc.stream->size();
-        tooLong = size > kMaxInput;
-        const auto wanted = static_cast<size_t>(std::min<uint64_t>(size, kMaxInput));
+        tooLong = size > limit;
+        const auto wanted = static_cast<size_t>(std::min<uint64_t>(size, limit));
         if (wanted > bytes.size()) {
             auto read = doc.stream->read(0, wanted);
             if (read) {
@@ -158,12 +173,12 @@ Result<std::shared_ptr<Model>> modelOf(const Document& doc) {
             }
         }
         bytes = bytes.first(std::min(bytes.size(), wanted));
-    } else if (bytes.size() > kMaxInput) {
+    } else if (bytes.size() > limit) {
         tooLong = true;
-        bytes = bytes.first(kMaxInput);
+        bytes = bytes.first(limit);
     }
     const bool markdown = doc.extension == ".md" || doc.extension == ".markdown";
-    auto parsed = markdown ? parseMarkdown(bytes) : parseHtml(bytes);
+    auto parsed = rtf ? parseRtf(bytes) : markdown ? parseMarkdown(bytes) : parseHtml(bytes);
     if (!parsed) return std::unexpected(parsed.error());
     parsed->truncated = parsed->truncated || tooLong;
     auto model = makeModel(std::move(*parsed), markdown);
@@ -213,7 +228,7 @@ std::shared_ptr<const Laid> laidOut(Model& model, const Document& doc, float wid
         if (!note.empty()) note += L"  |  ";
         note += text;
     };
-    if (model.tree.truncated) append(doc.language.text(L"First 2 MiB shown"));
+    if (model.tree.truncated) append(doc.language.text(truncationNote(doc)));
     if (laid->page.cut) append(doc.language.text(L"Content cut"));
     laid->note = std::move(note);
     if (!laid->note.empty()) laid->noteHeight = std::round(40.f * scale);
@@ -358,7 +373,7 @@ Result<Properties> properties(const Document& doc) {
     if (!s.description.empty()) put(L"Description", s.description);
     if (!s.language.empty()) put(L"Language", s.language);
     if (m.tree.truncated) {
-        const std::wstring note(lang.text(L"First 2 MiB shown"));
+        const std::wstring note(lang.text(truncationNote(doc)));
         p.comment += L" | " + note;
         put(L"Note", note);
     }
@@ -369,10 +384,13 @@ class RichDocumentHandler final : public IFormatHandler {
     std::string_view name() const noexcept override { return "RichDocumentHandler"; }
     bool range_read() const noexcept override { return true; }
     std::span<const std::string_view> extensions() const noexcept override {
-        static constexpr std::string_view list[]{".md", ".markdown", ".html", ".htm"};
+        static constexpr std::string_view list[]{".md", ".markdown", ".html", ".htm", ".rtf"};
         return list;
     }
-    bool probe(std::string_view extension, Bytes data) const override { return txt::acceptable(extension, data); }
+    bool probe(std::string_view extension, Bytes data) const override {
+        if (extension == ".rtf") return startsRtf(data);
+        return txt::acceptable(extension, data);
+    }
     Result<Bitmap> render_thumbnail(const Document& doc, UINT side) const override {
         return guarded([&] { return thumbnail(doc, side); });
     }

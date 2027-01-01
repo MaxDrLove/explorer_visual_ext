@@ -4,7 +4,7 @@ param()
 
 $kWindowsNativeBlocklist = @(
     '.jpg','.jpeg','.png','.bmp','.dib','.gif','.tif','.tiff','.webp','.jxr','.wdp','.hdp',
-    '.rtf','.pdf','.xps','.oxps','.mht','.mhtml','.xml','.log',
+    '.pdf','.xps','.oxps','.mht','.mhtml','.xml','.log',
     '.ttf','.otf','.ttc','.fon'
 )
 $data = & (Join-Path $dist 'eve-cli.exe') list-handlers --json

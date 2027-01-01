@@ -1,4 +1,5 @@
-// Translations for the formatted HTML/Markdown viewer (rich_*.cpp): {English, French} pairs, each English text once.
+// Translations for the formatted HTML/Markdown/RTF viewer (rich_*.cpp): {English, French} pairs, each English text once.
+{L"First 8 MiB shown", L"8 premiers Mio affichés"},
 {L"heading", L"titre"},
 {L"headings", L"titres"},
 {L"link", L"lien"},

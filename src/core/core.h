@@ -170,21 +170,21 @@ public:
     Theme theme = Theme::light;
     bool folders = true;   // config.json "folders": false turns the folder preview off
     // Windows 11 already thumbnails, previews and icons these formats. Archives left the list because Explorer shows
-    // no contents for them, .html/.htm because its preview pane only shows their source text, and .txt/.ini because
-    // its plain previewer has no line numbers, colors or wrapping; those extensions are registered for the preview
-    // pane only (see kPreviewOnly).
+    // no contents for them, .html/.htm because its preview pane only shows their source text, .txt/.ini because its
+    // plain previewer has no line numbers, colors or wrapping, and .rtf because its previewer ignores the pane size;
+    // those extensions are registered for the preview pane only (see kPreviewOnly).
     static constexpr std::string_view kWindowsNativeBlocklist[]{
         ".jpg",".jpeg",".png",".bmp",".dib",".gif",".tif",".tiff",
-        ".webp",".jxr",".wdp",".hdp",".rtf",".pdf",".xps",".oxps",
+        ".webp",".jxr",".wdp",".hdp",".pdf",".xps",".oxps",
         ".mht",".mhtml",".xml",".log",".ttf",".otf",".ttc",".fon"
     };
-    // Native archives (the preview pane lists their folders and files), web pages (the preview pane renders them),
-    // plain text and INI files (the preview pane draws them like source code), Remote Desktop connection files, Excel
-    // workbooks (a grid), binary and program files (a hex dump with the PE or EOT header report), and compiled help
-    // books (their table of contents): thumbnails and icons stay Windows' (or the owning application's).
+    // Native archives (the preview pane lists their folders and files), web pages and rich text (the preview pane
+    // renders them), plain text and INI files (the preview pane draws them like source code), Remote Desktop connection
+    // files, Excel workbooks (a grid), binary and program files (a hex dump with the PE or EOT header report), and
+    // compiled help books (their table of contents): thumbnails and icons stay Windows' (or the owning application's).
     static constexpr std::string_view kPreviewOnly[]{
         ".zip",".rar",".7z",".tar",".gz",".tgz",".bz2",".tbz2",".xz",".txz",".zst",".tzst",
-        ".cab",".iso",".lzh",".lha",".html",".htm",".txt",".ini",".rdp",
+        ".cab",".iso",".lzh",".lha",".html",".htm",".rtf",".txt",".ini",".rdp",
         ".xlsx",".xlsm",".xltx",".xltm",".dat",".bin",
         ".exe",".dll",".sys",".ocx",".scr",".cpl",".efi",".drv",".eot",".eot_",".chm"
     };
@@ -193,7 +193,7 @@ public:
     // for these extensions (the registration remembers what it replaced and unregistering puts it back). Any other
     // extension only gets a free slot, or one that holds Windows' generic text previewer.
     static constexpr std::string_view kPreviewTakeover[]{
-        ".md",".markdown",".html",".htm",".xlsx",".xlsm",".xltx",".xltm",".chm"
+        ".md",".markdown",".html",".htm",".rtf",".xlsx",".xlsm",".xltx",".xltm",".chm"
     };
     [[nodiscard]] static bool takesOverPreview(std::string_view extension);
     // Extensions whose thumbnail is deliberately taken over from an existing system or third-party

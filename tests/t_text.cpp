@@ -201,7 +201,8 @@ EVE_TEST(text_every_extension_has_a_sample_that_renders) {
         CHECK(std::ranges::any_of(samples, [&](const Sample& s) { return s.ext == ext; }));
     for (const auto& [ext, text] : samples) {
         const auto properties = check(std::string(ext), bytes(text));
-        CHECK(properties.lines >= 1 && properties.encoding == L"UTF-8");
+        // Markdown is drawn by the rich document handler, which reports headings, links and words instead.
+        if (HandlerRegistry{}.lookup(ext) == &codeText()) CHECK(properties.lines >= 1 && properties.encoding == L"UTF-8");
         auto doc = open(std::string(ext), bytes(text));
         const auto preview = take(doc.handler->render_preview(doc, 256));
         validate(preview, 256);
@@ -239,10 +240,10 @@ EVE_TEST(text_legacy_behaviour) {
     CHECK(french.columns == 3 && french.comment == L"2 lignes | 3 colonnes | UTF-8");
     csv.language = Language{MAKELANGID(LANG_GERMAN, SUBLANG_GERMAN)};
     CHECK(take(csv.handler->read_properties(csv)).comment == L"2 lines | 3 columns | UTF-8");
-    auto single = open(".md", bytes("text"));
+    auto single = open(".py", bytes("text"));
     single.language = take(Language::parse("en"));
     CHECK(take(single.handler->read_properties(single)).comment == L"1 line | UTF-8");
-    CHECK(check(".md", bytes("# Markdown\r\ntext")).encoding == L"UTF-8");
+    CHECK(check(".txt", bytes("# Notes\r\ntext")).encoding == L"UTF-8");
     CHECK(check(".tsv", bytes("\xff\xfe" "a\0\t\0b\0"sv)).encoding == L"UTF-16LE");
 }
 

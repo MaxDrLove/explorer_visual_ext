@@ -63,7 +63,7 @@ EVE_TEST(coverage_extensions_belong_to_one_handler) {
 }
 EVE_TEST(coverage_native_blocklist_is_exact) {
     constexpr std::string_view expected[]{".jpg", ".jpeg", ".png", ".bmp", ".dib", ".gif", ".tif", ".tiff", ".webp",
-        ".jxr", ".wdp", ".hdp", ".rtf", ".pdf", ".xps", ".oxps", ".mht", ".mhtml", ".xml",
+        ".jxr", ".wdp", ".hdp", ".pdf", ".xps", ".oxps", ".mht", ".mhtml", ".xml",
         ".log", ".ttf", ".otf", ".ttc", ".fon"};
     static_assert(std::size(HandlerRegistry::kWindowsNativeBlocklist) == std::size(expected));
     for (const auto ext : expected) {

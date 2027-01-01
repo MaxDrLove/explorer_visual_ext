@@ -58,6 +58,17 @@ constexpr std::string_view kReport = R"html(<!DOCTYPE html>
 </body></html>
 )html";
 
+constexpr std::string_view kLetter = R"rtf({\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0\fswiss Arial;}{\f1\fmodern Courier New;}}
+{\colortbl;\red192\green57\blue43;\red9\green105\blue218;}
+{\info{\title Quarterly notes}}
+\pard\sa120\f0\fs40\b\cf1 Heading\b0\cf0\fs22\par
+\pard A \b bold\b0  and \i italic\i0  word, with a {\field{\*\fldinst{HYPERLINK "https://example.com"}}{\fldrslt{\cf2\ul link}}}.\par
+\trowd\trgaph108\cellx2000\cellx4000
+\intbl Alpha\cell 1\cell\row
+\intbl Beta\cell 22\cell\row
+\pard\par
+})rtf";
+
 eve::PreviewPage render(std::string_view ext, std::string_view text, UINT width, UINT height, size_t first = 0, eve::Theme theme = eve::Theme::light) {
     ThemeScope scope(theme);
     auto doc = openEnglish(std::string(ext), bytes(text));
@@ -120,6 +131,23 @@ EVE_TEST(rich_e2e_html_properties) {
     CHECK(hasDetail(properties, L"Language", L"en"));
 }
 
+EVE_TEST(rich_e2e_rtf_document) {
+    const auto shown = render(".rtf", kLetter, 480, 400);
+    validate(shown.bitmap, 1024);
+    CHECK(within(rgbAt(shown.bitmap, 2, 2), kWhite, 2));                             // white paper
+    CHECK(find(shown.bitmap, 0xC0392B, 40).count > 60);                              // the red heading
+    CHECK(find(shown.bitmap, 0x0969DA, 40).count > 20);                              // the link
+    CHECK(find(shown.bitmap, 0x24292F, 40).count > 100);                             // body text
+    auto doc = openEnglish(".rtf", bytes(kLetter));
+    CHECK(doc.handler->name() == "RichDocumentHandler");
+    const auto properties = take(doc.handler->read_properties(doc));
+    CHECK(hasDetail(properties, L"Title", L"Quarterly notes"));
+    CHECK(hasDetail(properties, L"Links", L"1"));
+    const auto thumbnail = take(doc.handler->render_thumbnail(doc, 200));
+    validate(thumbnail, 200);
+    CHECK(colors(thumbnail) > 3);
+}
+
 EVE_TEST(rich_e2e_themes) {
     for (const auto theme : {eve::Theme::light, eve::Theme::dark}) {
         const auto shown = render(".md", kReadme, 480, 700, 0, theme);
@@ -162,5 +190,6 @@ EVE_TEST(rich_e2e_encodings) {
 EVE_TEST(rich_e2e_mutated_documents) {
     fuzz(".md", bytes(kReadme), 32);
     fuzz(".html", bytes(kReport), 32);
+    fuzz(".rtf", bytes(kLetter), 32);
     fuzz(".htm", bytes("<table><tr><td>a<td>b<tr><td>c</table><p style='color:red'>x"), 24, 11);
 }
