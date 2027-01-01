@@ -74,7 +74,7 @@ constexpr Palette kLight{0xffffff, 0xf6f8fa, 0xd0d7de, 0x24292f, 0x57606a, 0x8c9
                          0xf7f9fc, 0x8d9bb0, 0xdde4ee};
 constexpr Palette kDark{0x0d1117, 0x161b22, 0x30363d, 0xe6edf3, 0x8b949e, 0x6e7681, 0x161b22,
                         0x21262d, 0x6e7681, 0x30363d};
-constexpr UINT kFolderBack = 0xe3a008, kFolderFront = 0xffc83d, kNeutralBand = 0x8c959f;
+constexpr UINT kFolderBack = 0x3f9cf2, kFolderFront = 0x54aeff, kNeutralBand = 0x8c959f;
 constexpr float kHiddenOpacity = .55f;
 
 // The band on a file's glyph has the colour of the type icon of the handler that claims the extension.
@@ -138,6 +138,7 @@ class Page {
     float hair_;   // thickness of a rule
     wil::com_ptr<IDWriteTextFormat> title_, summary_, heading_, headingRight_, cell_, cellRight_, note_;
     wil::com_ptr<ID2D1PathGeometry> sheet_, fold_;
+    wil::com_ptr<ID2D1Layer> veil_;
 
     [[nodiscard]] float whole(float units) const { return std::round(units * layout_.scale); }
     [[nodiscard]] float right() const { return static_cast<float>(layout_.width); }
@@ -154,29 +155,41 @@ class Page {
     void place(float x, float y, float k) {
         target_.SetTransform(D2D1::Matrix3x2F::Scale(k, k) * D2D1::Matrix3x2F::Translation(x, y));
     }
-    void folderGlyph(float x, float y, float k, float opacity = 1.f) {
+    void folderGlyph(float x, float y, float k) {
         place(x, y, k);
-        brush_.SetColor(D2D1::ColorF(kFolderBack, opacity));
+        brush_.SetColor(D2D1::ColorF(kFolderBack));
         target_.FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(0, 2, 7, 6), 1.f, 1.f), &brush_);
         target_.FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(0, 4, 16, 14), 1.5f, 1.5f), &brush_);
-        brush_.SetColor(D2D1::ColorF(kFolderFront, opacity));
+        brush_.SetColor(D2D1::ColorF(kFolderFront));
         target_.FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(0, 6, 16, 14), 1.5f, 1.5f), &brush_);
         target_.SetTransform(D2D1::Matrix3x2F::Identity());
     }
-    void fileGlyph(float x, float y, UINT band, float opacity) {
+    void fileGlyph(float x, float y, UINT band) {
         const float k = layout_.scale;
         place(x, y, k);
         const float stroke = hair_ / k;
-        brush_.SetColor(D2D1::ColorF(colors_.sheet, opacity));
+        brush_.SetColor(D2D1::ColorF(colors_.sheet));
         target_.FillGeometry(sheet_.get(), &brush_);
-        brush_.SetColor(D2D1::ColorF(colors_.corner, opacity));
+        brush_.SetColor(D2D1::ColorF(colors_.corner));
         target_.FillGeometry(fold_.get(), &brush_);
-        brush_.SetColor(D2D1::ColorF(colors_.edge, opacity));
+        brush_.SetColor(D2D1::ColorF(colors_.edge));
         target_.DrawGeometry(sheet_.get(), &brush_, stroke);
         target_.DrawGeometry(fold_.get(), &brush_, stroke);
-        brush_.SetColor(D2D1::ColorF(band, opacity));
+        brush_.SetColor(D2D1::ColorF(band));
         target_.FillRectangle(D2D1::RectF(1, 7, 15, 12), &brush_);
         target_.SetTransform(D2D1::Matrix3x2F::Identity());
+    }
+    // A glyph is made of overlapping shapes: a layer fades it as one piece instead of letting the shapes add up.
+    template <typename Draw>
+    void faded(float x, float y, float opacity, Draw&& draw) {
+        if (opacity >= 1.f) return draw();
+        if (!veil_) THROW_IF_FAILED(target_.CreateLayer(nullptr, veil_.put()));
+        const float cell = layout_.glyph + 1;
+        target_.PushLayer(D2D1::LayerParameters(D2D1::RectF(x - 1, y - 1, x + cell, y + cell), nullptr,
+                                                D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), opacity),
+                          veil_.get());
+        draw();
+        target_.PopLayer();
     }
 
     void header(const Listing& data, std::wstring_view path) {
@@ -210,8 +223,10 @@ class Page {
             if ((start + i) % 2 == 1) canvas_.fill({0, top, right(), bottom}, colors_.stripe);
             const float opacity = entry.hidden() ? kHiddenOpacity : 1.f;
             const float glyphTop = top + std::floor((l.rowHeight - l.glyph) / 2);
-            if (entry.folder()) folderGlyph(l.margin, glyphTop, l.scale, opacity);
-            else fileGlyph(l.margin, glyphTop, bandColor(entry.name), opacity);
+            faded(l.margin, glyphTop, opacity, [&] {
+                if (entry.folder()) folderGlyph(l.margin, glyphTop, l.scale);
+                else fileGlyph(l.margin, glyphTop, bandColor(entry.name));
+            });
             text(dirlist::shownName(entry.name), *cell_, {l.nameLeft, top, l.nameRight, bottom}, colors_.text, opacity);
             if (l.showType)
                 text(dirlist::typeText(entry, language_), *cell_, {l.typeLeft, top, l.typeRight, bottom}, colors_.muted,

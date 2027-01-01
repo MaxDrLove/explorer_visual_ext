@@ -495,8 +495,9 @@ EVE_TEST(folder_dims_hidden_entries) {
     const auto x = static_cast<UINT>(layout.margin) + 8;
     const auto y = [&](int row) { return static_cast<UINT>(layout.listTop + float(row) * layout.rowHeight) + 4 + 10; };
     const auto normal = pixel(result.bitmap, x, y(0)), dimmed = pixel(result.bitmap, x, y(2));
-    CHECK(normal == solid(0xffc83d));
-    CHECK(dimmed[0] > normal[0] + 16 && dimmed[1] > 150 && dimmed[2] > 200 && dimmed[3] == 255);   // paler, not gone
+    CHECK(normal == solid(0x54aeff));
+    CHECK(dimmed[0] > 240 && dimmed[1] > 200 && dimmed[2] > 150 && dimmed[3] == 255);   // paler, not gone
+    CHECK(dimmed[2] > normal[2] + 40 && dimmed == pixel(result.bitmap, x + 3, y(2) - 2));   // one even wash, no overlaps
 }
 
 // ---- texts ----------------------------------------------------------------------------------------------------
