@@ -112,8 +112,9 @@ class Sheet {
 public:
     // Parses `text` and appends its rules. `origin` orders the cascade; at most 256 KiB-ish of rules per sheet.
     void parse(std::wstring_view text, const Media& media, Origin origin);
-    // Appends the declarations of every rule that matches `element`.
-    void collect(int32_t element, const std::vector<ElementView>& views, std::vector<Match>& out) const;
+    // Appends the declarations of every rule that matches `element`, stopping once `out` holds `limit` entries (rules are
+    // taken whole) or the element has used up its selector-matching allowance.
+    void collect(int32_t element, const std::vector<ElementView>& views, std::vector<Match>& out, size_t limit = SIZE_MAX) const;
     [[nodiscard]] size_t rules() const noexcept { return rules_.size(); }
 private:
     void parseBlock(std::wstring_view text, const Media& media, Origin origin, int depth);
@@ -132,4 +133,5 @@ using VarMap = std::unordered_map<std::string, std::wstring>;
 
 inline constexpr size_t kMaxSheetChars = 512 * 1024;
 inline constexpr size_t kMaxSelectors = 40'000;
+inline constexpr size_t kMaxMatches = 2048;   // declarations the author rules may apply to one element
 }

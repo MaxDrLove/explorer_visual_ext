@@ -1066,7 +1066,7 @@ Style StyleEngine::compute(int32_t index, const Style& parent) {
 
     scratch_.clear();
     agent_->collect(index, views_, scratch_);
-    author_.collect(index, views_, scratch_);
+    author_.collect(index, views_, scratch_, scratch_.size() + css::kMaxMatches);
     for (size_t i = 0; i < hints.size(); ++i) scratch_.push_back({&hints[i], (uint64_t(css::Origin::hint) << 56) | i});
     for (size_t i = 0; i < inlineStyle.size(); ++i)
         scratch_.push_back({&inlineStyle[i], (uint64_t(css::Origin::inlineStyle) << 56) | i | (inlineStyle[i].important ? uint64_t(1) << 62 : 0)});

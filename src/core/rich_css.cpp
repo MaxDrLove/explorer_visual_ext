@@ -988,10 +988,11 @@ bool nthMatches(int a, int b, int64_t position) {
     const int64_t diff = position - b;
     return diff % a == 0 && diff / a >= 0;
 }
-bool matchCompound(const Compound& c, int32_t index, const std::vector<ElementView>& views);
+bool matchCompound(const Compound& c, int32_t index, const std::vector<ElementView>& views, int& budget);
+// `budget` counts compound tests and is shared with the selectors nested in :not()/:is(); a match that runs out of it fails.
 bool matchSelectorFrom(const Selector& s, size_t compound, int32_t index, const std::vector<ElementView>& views, int& budget) {
     if (--budget < 0) return false;
-    if (!matchCompound(s.compounds[compound], index, views)) return false;
+    if (!matchCompound(s.compounds[compound], index, views, budget)) return false;
     if (compound == 0) return true;
     const auto& v = views[static_cast<size_t>(index)];
     switch (s.compounds[compound].combinator) {
@@ -1007,7 +1008,7 @@ bool matchSelectorFrom(const Selector& s, size_t compound, int32_t index, const 
         return false;
     }
 }
-bool matchPseudo(const Pseudo& p, int32_t index, const std::vector<ElementView>& views) {
+bool matchPseudo(const Pseudo& p, int32_t index, const std::vector<ElementView>& views, int& budget) {
     using K = Pseudo::Kind;
     const auto& v = views[static_cast<size_t>(index)];
     const auto sameTag = [&](int32_t other) { return views[static_cast<size_t>(other)].node->tag == v.node->tag; };
@@ -1039,16 +1040,18 @@ bool matchPseudo(const Pseudo& p, int32_t index, const std::vector<ElementView>&
                (v.node->tag == "input" || v.node->tag == "button" || v.node->tag == "select" || v.node->tag == "textarea");
     case K::anyLink: return (v.node->tag == "a" || v.node->tag == "area") && v.node->attribute("href") != nullptr;
     case K::negation:
-        for (const auto& s : p.list) if (matches(s, index, views)) return false;
-        return true;
+        for (const auto& s : p.list)
+            if (!s.compounds.empty() && matchSelectorFrom(s, s.compounds.size() - 1, index, views, budget)) return false;
+        return budget >= 0;
     case K::matchesAny:
-        for (const auto& s : p.list) if (matches(s, index, views)) return true;
+        for (const auto& s : p.list)
+            if (!s.compounds.empty() && matchSelectorFrom(s, s.compounds.size() - 1, index, views, budget)) return true;
         return false;
     case K::never: return false;
     }
     return false;
 }
-bool matchCompound(const Compound& c, int32_t index, const std::vector<ElementView>& views) {
+bool matchCompound(const Compound& c, int32_t index, const std::vector<ElementView>& views, int& budget) {
     const auto& node = *views[static_cast<size_t>(index)].node;
     if (!c.tag.empty() && c.tag != "*" && c.tag != node.tag) return false;
     if (!c.id.empty()) {
@@ -1057,14 +1060,17 @@ bool matchCompound(const Compound& c, int32_t index, const std::vector<ElementVi
     }
     for (const auto& cls : c.classes) if (!hasClass(node, cls)) return false;
     for (const auto& attr : c.attributes) if (!attributeMatches(node, attr)) return false;
-    for (const auto& pseudo : c.pseudos) if (!matchPseudo(pseudo, index, views)) return false;
+    for (const auto& pseudo : c.pseudos) if (!matchPseudo(pseudo, index, views, budget)) return false;
     return true;
 }
+
+constexpr int kSelectorSteps = 4000;          // compound tests one selector may spend on one element
+constexpr int kElementSteps = 100'000;        // ... and all the selectors of one sheet together
 }  // namespace
 
 bool matches(const Selector& selector, int32_t element, const std::vector<ElementView>& views) {
     if (selector.compounds.empty() || element < 0 || static_cast<size_t>(element) >= views.size()) return false;
-    int budget = 4000;
+    int budget = kSelectorSteps;
     return matchSelectorFrom(selector, selector.compounds.size() - 1, element, views, budget);
 }
 
@@ -1188,13 +1194,19 @@ void Sheet::addRule(std::wstring_view selectorText, std::wstring_view body, Orig
     }
 }
 
-void Sheet::collect(int32_t element, const std::vector<ElementView>& views, std::vector<Match>& out) const {
+void Sheet::collect(int32_t element, const std::vector<ElementView>& views, std::vector<Match>& out, size_t limit) const {
     if (selectors_.empty() || element < 0) return;
     const Node& node = *views[static_cast<size_t>(element)].node;
+    int allowance = kElementSteps;
     const auto consider = [&](const std::vector<uint32_t>& bucket) {
         for (const auto index : bucket) {
+            if (allowance <= 0 || out.size() >= limit) return;
             const auto& entry = selectors_[index];
-            if (!matches(entry.selector, element, views)) continue;
+            int budget = std::min(allowance, kSelectorSteps);
+            const int granted = budget;
+            const bool hit = matchSelectorFrom(entry.selector, entry.selector.compounds.size() - 1, element, views, budget);
+            allowance -= std::max(granted - std::max(budget, 0), 1);
+            if (!hit) continue;
             const auto base = (uint64_t(entry.origin) << 56) | (uint64_t(entry.selector.specificity) << 24) | (entry.order & 0xffffff);
             for (const auto& d : rules_[entry.rule].declarations)
                 out.push_back({&d, base | (d.important ? uint64_t(1) << 62 : 0)});

@@ -10,6 +10,7 @@
 namespace eve::rich {
 namespace {
 constexpr size_t kMaxBoxes = 60'000, kMaxTableCells = 20'000, kMaxParagraphChars = 100'000;
+constexpr size_t kMaxParagraphCost = 240'000, kMaxCodeLineCost = 4000, kMaxMarks = 8;
 constexpr size_t kMaxCodeLines = 60'000, kMaxCodeLine = 2000;
 constexpr size_t kMaxImageBytes = 8 * MiB, kMaxImagePixels = 1'500'000, kMaxImageCount = 48, kMaxImageMemory = 64 * MiB;
 constexpr int kMaxNesting = 64;
@@ -44,6 +45,34 @@ bool blockLevel(Display display) noexcept {
 }
 float pxOf(const Len& length) noexcept { return length.set ? length.px : 0.f; }
 bool drawsBorder(const Style& style, int side) noexcept { return style.borderStyle[side] != LineStyle::none && style.borderWidth[side] > 0; }
+
+[[nodiscard]] bool isCombining(wchar_t c) noexcept {
+    if (c < 0x300 || (c >= 0x2000 && c < 0x20D0) || (c >= 0x2100 && c < 0xFE00) || c >= 0xFE30) return false;
+    WORD type{};
+    return GetStringTypeW(CT_CTYPE3, &c, 1, &type) && (type & (C3_NONSPACING | C3_DIACRITIC | C3_VOWELMARK)) != 0;
+}
+// Roughly how much longer DirectWrite needs for a UTF-16 unit than for a Latin letter (measured: emoji and other astral
+// text ~40 times, Indic scripts ~12, combining marks far more). Bounding the sum per paragraph or code line keeps one
+// hostile run from stalling the layout, which cannot be interrupted once the shaper is running.
+[[nodiscard]] size_t shapingCost(wchar_t c) noexcept {
+    if (c < 0x300) return 1;
+    if (c >= 0xD800 && c < 0xE000) return 40;
+    if (c >= 0x900 && c < 0xE00) return 12;
+    return isCombining(c) ? 16 : 2;
+}
+// Marks beyond a few per base letter never change the picture, but one endless cluster makes shaping run away.
+struct Clusters {
+    size_t marks{};
+    [[nodiscard]] bool keep(wchar_t c) noexcept {
+        if (!isCombining(c)) { marks = 0; return true; }
+        return ++marks <= kMaxMarks;
+    }
+    [[nodiscard]] static Clusters endingWith(std::wstring_view text) noexcept {
+        Clusters clusters;
+        for (size_t i = text.size(); i > 0 && clusters.marks < kMaxMarks && isCombining(text[i - 1]); --i) ++clusters.marks;
+        return clusters;
+    }
+};
 
 std::wstring collapsed(std::wstring_view text, size_t limit) {
     std::wstring out;
@@ -189,6 +218,7 @@ struct Flow {
     bool visible{};
     bool brokeLine{};
     uint32_t column{};
+    size_t cost{};            // summed shapingCost() of the text so far
 };
 struct List {
     int next{1}, step{1};
@@ -242,7 +272,7 @@ private:
     [[nodiscard]] float scale() const noexcept { return params_.scale; }
     [[nodiscard]] bool stop() {
         if (cut_) return true;
-        if ((++ticks_ & 31) == 0 && params_.deadline.expired()) cut_ = true;
+        if (params_.deadline.expired()) cut_ = true;
         return cut_;
     }
     [[nodiscard]] std::wstring tr(std::wstring_view english) const {
@@ -365,8 +395,9 @@ private:
             const auto end = static_cast<uint32_t>(ifc.text.size());
             if (end > start) extendRun(flow, style, start, end - start, scale());
         };
+        Clusters clusters = Clusters::endingWith(ifc.text);
         for (size_t i = 0; i < input.size(); ++i) {
-            if (ifc.text.size() >= kMaxParagraphChars) { cut_ = true; break; }
+            if (ifc.text.size() >= kMaxParagraphChars || flow.cost >= kMaxParagraphCost) { cut_ = true; break; }
             wchar_t c = input[i];
             if (c == L'\r') {
                 if (i + 1 < input.size() && input[i + 1] == L'\n') continue;
@@ -379,6 +410,7 @@ private:
                 return appendRest(frame, input.substr(i + 1), style);
             }
             if (c == L' ' || c == L'\t' || c == L'\n' || c == L'\f') {
+                clusters.marks = 0;
                 if (preserve) {
                     const uint32_t width = c == L'\t' ? 4 - flow.column % 4 : 1;
                     for (uint32_t k = 0; k < width; ++k) ifc.text.push_back(glue ? L'\u00A0' : L' ');
@@ -395,6 +427,8 @@ private:
             }
             if (c < 0x20 || c == 0x7F || (c >= 0x80 && c < 0xA0)) continue;
             if (c == kObject) c = 0xFFFD;
+            if (!clusters.keep(c)) continue;
+            flow.cost += shapingCost(c);
             ifc.text.push_back(c);
             flow.lineStart = false;
             flow.tailSpace = npos;
@@ -430,13 +464,15 @@ private:
             ifc.text.push_back(kZeroWidth);
             extendRun(flow, frame.style, 0, 1, scale());
         }
-        if (flow.visible && !ifc.text.empty() && !cut_ && ++boxes_ <= kMaxBoxes) {
-            auto box = std::make_unique<Box>();
-            box->kind = BoxKind::paragraph;
-            box->paragraph = std::make_unique<Paragraph>(std::move(flow.paragraph));
-            frame.box.children.push_back(std::move(box));
-        } else if (boxes_ > kMaxBoxes) {
-            cut_ = true;
+        if (flow.visible && !ifc.text.empty()) {
+            if (++boxes_ <= kMaxBoxes) {
+                auto box = std::make_unique<Box>();
+                box->kind = BoxKind::paragraph;
+                box->paragraph = std::make_unique<Paragraph>(std::move(flow.paragraph));
+                frame.box.children.push_back(std::move(box));
+            } else {
+                cut_ = true;
+            }
         }
         flow = Flow{};
         ++frame.serial;
@@ -885,7 +921,8 @@ private:
         if (!raw.empty() && raw.back() == L'\n') raw.pop_back();
         if (!raw.empty() && raw.back() == L'\r') raw.pop_back();
         info->starts.push_back(0);
-        size_t column = 0, lineLength = 0;
+        size_t column = 0, lineLength = 0, lineCost = 0;
+        Clusters clusters;
         for (const wchar_t c : raw) {
             if (c == L'\r') continue;
             if (c == L'\n') {
@@ -894,15 +931,19 @@ private:
                 info->starts.push_back(static_cast<uint32_t>(info->text.size()));
                 column = 0;
                 lineLength = 0;
+                lineCost = 0;
+                clusters.marks = 0;
                 continue;
             }
-            if (lineLength >= kMaxCodeLine) continue;
+            if (lineLength >= kMaxCodeLine || lineCost >= kMaxCodeLineCost) continue;
             if (c == L'\t') {
                 const size_t width = 4 - column % 4;
                 info->text.append(width, L' ');
                 column += width;
                 lineLength += width;
-            } else if (c >= 0x20 && c != 0x7F) {
+                clusters.marks = 0;
+            } else if (c >= 0x20 && c != 0x7F && clusters.keep(c)) {
+                lineCost += shapingCost(c);
                 info->text.push_back(c);
                 ++column;
                 ++lineLength;
@@ -1105,7 +1146,7 @@ private:
     StyleEngine engine_;
     const std::vector<css::ElementView>& views_;
     const Node* skip_{};
-    size_t boxes_{}, ticks_{}, imageMemory_{}, imageCount_{};
+    size_t boxes_{}, imageMemory_{}, imageCount_{};
     int nesting_{};
     bool cut_{};
 };
