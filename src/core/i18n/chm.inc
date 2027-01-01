@@ -1,1 +1,12 @@
 // Translations for the compiled HTML Help (.chm) viewer (chm_*.cpp): {English, French} pairs, each English text once.
+{L"help topic", L"rubrique d’aide"},
+{L"help topics", L"rubriques d’aide"},
+{L"Help file", L"Fichier d’aide"},
+{L"Table of contents", L"Table des matières"},
+{L"Index entries", L"Entrées d’index"},
+{L"The contents of this help file cannot be read", L"Le contenu de ce fichier d’aide est illisible"},
+{L"The table of contents is missing; the topics are listed by file name", L"La table des matières est absente ; les rubriques sont classées par nom de fichier"},
+{L"Help topics", L"Rubriques d’aide"},
+{L"Default topic", L"Rubrique par défaut"},
+{L"Compiled with", L"Compilé avec"},
+{L"Full-text index", L"Index de recherche plein texte"},
