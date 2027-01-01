@@ -20,6 +20,8 @@ try {
     $command = 'call "{0}" >nul && cmake --preset x64-release && cmake --build --preset x64-release && ctest --preset x64-release && cmake --install build\x64-release --prefix dist' -f $vcvars
     & $env:ComSpec /d /c $command
     if ($LASTEXITCODE) { throw ((Get-Message 'Build, test or install failed ({0}).') -f $LASTEXITCODE) }
+    & (Join-Path $root 'dist\eve-cli.exe') icons (Join-Path $root 'dist\icons') | Out-Null
+    if ($LASTEXITCODE) { throw ((Get-Message 'Build, test or install failed ({0}).') -f $LASTEXITCODE) }
 } finally {
     [Console]::OutputEncoding = $oldEncoding
     Pop-Location

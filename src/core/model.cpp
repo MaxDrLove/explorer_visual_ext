@@ -1,32 +1,13 @@
-#include "graphics.h"
+#include "mesh.h"
 #include <miniz.h>
 #include <charconv>
 #include <cmath>
 
 namespace eve {
 namespace {
-struct Point {
-    float x, y, z;
-    Point operator-(Point p) const { return {x-p.x, y-p.y, z-p.z}; }
-};
-using Face = std::array<UINT, 3>;
-struct Mesh {
-    std::vector<Point> points;
-    std::vector<Face> faces;
-    Point lo{1e15f, 1e15f, 1e15f}, hi{-1e15f, -1e15f, -1e15f};
-    void vertex(Point p) {
-        THROW_HR_IF(WINCODEC_ERR_BADIMAGE, points.size() >= 300000 ||
-            !(std::abs(p.x) < 1e12f && std::abs(p.y) < 1e12f && std::abs(p.z) < 1e12f));
-        points.push_back(p);
-        lo = {std::min(lo.x,p.x), std::min(lo.y,p.y), std::min(lo.z,p.z)};
-        hi = {std::max(hi.x,p.x), std::max(hi.y,p.y), std::max(hi.z,p.z)};
-    }
-    void face(UINT a, UINT b, UINT c) {
-        THROW_HR_IF(WINCODEC_ERR_BADIMAGE, faces.size() >= 100000 ||
-            std::max({a,b,c}) >= points.size());
-        faces.push_back({a,b,c});
-    }
-};
+using geom::Face;
+using geom::Mesh;
+using geom::Point;
 using Text = std::string_view;
 Text token(Text& line) {
     const auto at = line.find_first_not_of(" \t\r\n");
@@ -139,7 +120,7 @@ void polygons(Text text, Text ext, Mesh& mesh) {
         }
         THROW_HR_IF(WINCODEC_ERR_UNSUPPORTEDOPERATION, !ascii);
     }
-    THROW_HR_IF(WINCODEC_ERR_BADIMAGE, vertices > 300000 || faces > 100000);
+    THROW_HR_IF(WINCODEC_ERR_BADIMAGE, vertices > Mesh::maxPoints || faces > Mesh::maxFaces);
     for (UINT i = 0; i < vertices; ++i) { auto line = next(); mesh.vertex(point(line)); }
     for (UINT i = 0; i < faces; ++i) polygon(next(), mesh, false);
 }
@@ -201,51 +182,6 @@ Result<Mesh> readMesh(const Document& doc) try {
 } catch (const wil::ResultException& e) {
     return fail("Invalid, oversized or unsupported mesh", e.GetErrorCode());
 }
-Result<Bitmap> render(Mesh& mesh, UINT side) {
-    Canvas canvas(side);
-    const float edge = static_cast<float>(side);
-    const auto center = Point{(mesh.lo.x+mesh.hi.x)/2, (mesh.lo.y+mesh.hi.y)/2, (mesh.lo.z+mesh.hi.z)/2};
-    float radius = 0;
-    for (auto& p : mesh.points) {
-        const auto [x,y,z] = p - center;
-        p = {(x-y)*0.707107f, (x+y-2*z)*0.408248f, (x+y+z)*0.577350f};
-        radius = std::max({radius, std::abs(p.x), std::abs(p.y)});
-    }
-    if (radius < 1e-15f) return fail("Degenerate mesh");
-    for (auto& p : mesh.points) {
-        p.x = edge * (.5f + .44f * p.x / radius);
-        p.y = edge * (.5f + .44f * p.y / radius);
-        p.z = edge * .44f * p.z / radius;
-    }
-    const auto& v = mesh.points;
-    std::ranges::sort(mesh.faces, {}, [&](const Face& f) { return v[f[0]].z + v[f[1]].z + v[f[2]].z; });
-    auto normal = [&](const Face& f) {
-        auto u = v[f[1]] - v[f[0]], w = v[f[2]] - v[f[0]];
-        return Point{u.y*w.z-u.z*w.y, u.z*w.x-u.x*w.z, u.x*w.y-u.y*w.x};
-    };
-    const float sign = std::ranges::any_of(mesh.faces, [&](auto f) { return normal(f).z > 0; }) ? 1.f : -1.f;
-    // Limit overdraw from overlapping, full-frame triangles in untrusted meshes.
-    double budget = 16 * MiB + 64.0 * side * side;
-    for (auto f : mesh.faces) {
-        const auto n = normal(f);
-        if (n.z * sign <= 0) continue;
-        budget -= std::abs(n.z) * .5;
-        if (budget < 0) return fail("Mesh overdraw limit exceeded");
-        const float light = .28f + .72f * std::max(0.f, sign * (-.4f*n.x-.6f*n.y+.69f*n.z) /
-            std::hypot(n.x, n.y, n.z));
-        canvas.brush->SetColor(D2D1::ColorF(.25f*light, .71f*light, .98f*light));
-        wil::com_ptr<ID2D1PathGeometry> path;
-        wil::com_ptr<ID2D1GeometrySink> sink;
-        THROW_IF_FAILED(canvas.factory->CreatePathGeometry(path.put()));
-        THROW_IF_FAILED(path->Open(sink.put()));
-        sink->BeginFigure({v[f[0]].x, v[f[0]].y}, D2D1_FIGURE_BEGIN_FILLED);
-        for (auto i : {f[1], f[2]}) sink->AddLine({v[i].x, v[i].y});
-        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
-        THROW_IF_FAILED(sink->Close());
-        canvas.target->FillGeometry(path.get(), canvas.brush.get());
-    }
-    return canvas.finish();
-}
 class Model3DHandler final : public IFormatHandler {
     std::string_view name() const noexcept override { return "Model3DHandler"; }
     std::span<const Text> extensions() const noexcept override {
@@ -263,7 +199,12 @@ class Model3DHandler final : public IFormatHandler {
     Result<Bitmap> render_thumbnail(const Document& doc, UINT side) const override {
         auto mesh = readMesh(doc);
         if (!mesh) return std::unexpected(mesh.error());
-        return render(*mesh, side);
+        return geom::renderMesh(*mesh, side);
+    }
+    Result<Bitmap> render_preview(const Document& doc, UINT side) const override {
+        auto mesh = readMesh(doc);
+        if (!mesh) return std::unexpected(mesh.error());
+        return geom::renderMesh(*mesh, side, {.backdrop = true});
     }
     Result<Properties> read_properties(const Document& doc) const override {
         auto m = readMesh(doc);

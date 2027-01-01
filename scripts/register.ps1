@@ -1,10 +1,9 @@
 [CmdletBinding(SupportsShouldProcess)]
-param([switch]$IncludePreviewList)
+param()
 . "$PSScriptRoot\shell.ps1"
 
 $kWindowsNativeBlocklist = @(
-    '.zip','.rar','.7z','.tar','.gz','.tgz','.bz2','.tbz2','.xz','.txz','.zst','.tzst','.cab','.iso','.lzh','.lha',
-    '.jpg','.jpeg','.png','.bmp','.dib','.gif','.tif','.tiff','.ico','.webp','.jxr','.wdp','.hdp',
+    '.jpg','.jpeg','.png','.bmp','.dib','.gif','.tif','.tiff','.webp','.jxr','.wdp','.hdp',
     '.txt','.rtf','.pdf','.xps','.oxps','.html','.htm','.mht','.mhtml','.xml','.ini','.log',
     '.ttf','.otf','.ttc','.fon'
 )
@@ -15,7 +14,7 @@ if ($manifest.blocked -isnot [array] -or (Compare-Object $kWindowsNativeBlocklis
     throw (Get-Message 'Native blocklists disagree. Registration refused.')
 }
 $handlers = @($manifest.handlers.PSObject.Properties)
-if ($handlers.Count -ne 5) { throw (Get-Message 'Unexpected handler list.') }
+if ($handlers.Count -lt 8) { throw (Get-Message 'Unexpected handler list.') }
 foreach ($handler in $handlers) {
     if ($handler.Name -notmatch '^[A-Za-z0-9]+Handler$' -or $handler.Value -isnot [array]) {
         throw (Get-Message 'Invalid handler descriptor.')
@@ -26,16 +25,23 @@ foreach ($handler in $handlers) {
         }
     }
 }
-if ($IncludePreviewList -and (Test-Path -LiteralPath $previewList)) {
+if (Test-Path -LiteralPath $previewList) {
     $old = (Get-Item -LiteralPath $previewList).GetValue($previewId)
     if ($null -ne $old -and $old -ne $previewLabel) { throw (Get-Message 'A different preview handler owns the CLSID.') }
 }
-$action = (Get-Message 'Register {0} and stop current-session prevhost') -f $dll
+$action = (Get-Message 'Register {0} and stop the preview hosts that loaded it') -f $dll
 if ($PSCmdlet.ShouldProcess('HKCU\Software\Classes', $action)) {
-    Invoke-ShellRegistration $true
-    if ($IncludePreviewList -and $PSCmdlet.ShouldProcess($previewList, (Get-Message 'Add optional per-user preview entry'))) {
+    # Labeled type icons for extensions Windows shows as a blank page; registration only uses the files that exist.
+    $icons = Join-Path $dist 'icons'
+    & (Join-Path $dist 'eve-cli.exe') icons $icons | Out-Null
+    if ($LASTEXITCODE) { throw (Get-Message 'Cannot generate the file-type icons.') }
+    $stopped = Invoke-ShellRegistration $true
+    # The Preview pane only hosts handlers that are listed here; without the entry Explorer shows the thumbnail instead.
+    if ($PSCmdlet.ShouldProcess($previewList, (Get-Message 'Add per-user preview list entry'))) {
         if (!(Test-Path -LiteralPath $previewList)) { New-Item -Path $previewList | Out-Null }
         New-ItemProperty -LiteralPath $previewList -Name $previewId -PropertyType String -Value $previewLabel -Force | Out-Null
     }
     Update-Shell
+    # Explorer keeps the preview host window it made for each folder window and does not replace it when that host dies.
+    if ($stopped) { Write-Warning (Get-Message 'Close and reopen the Explorer windows that were showing previews: their preview host was stopped.') }
 }

@@ -1,0 +1,63 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Explorer Visual Ext examples"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "name": "gem",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0
+     },
+     "mode": 4
+    }
+   ]
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 96,
+   "type": "VEC3",
+   "min": [
+    -0.9238795325112868,
+    -1.2,
+    -0.9238795325112866
+   ],
+   "max": [
+    0.9238795325112867,
+    1.0,
+    0.9238795325112867
+   ]
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteLength": 1152,
+   "target": 34962
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 1152,
+   "uri": "data:application/octet-stream;base64,AAAAAAAAgD8AAAAADB/HPs3MDD8MH8c+zcwMP83MDD8AAAAAzcwMP83MDD8AAAAADB/HPs3MDD8MH8c+XoNsPwAAAAAV78M+DB/HPs3MDD8MH8c+Fe/DPgAAAABeg2w/XoNsPwAAAAAV78M+XoNsPwAAAAAV78M+Fe/DPgAAAABeg2w/AAAAAJqZmb8AAAAAAAAAAAAAgD8AAAAAt08bJM3MDD/NzAw/DB/HPs3MDD8MH8c+DB/HPs3MDD8MH8c+t08bJM3MDD/NzAw/Fe/DPgAAAABeg2w/t08bJM3MDD/NzAw/Fe/DvgAAAABeg2w/Fe/DPgAAAABeg2w/Fe/DPgAAAABeg2w/Fe/DvgAAAABeg2w/AAAAAJqZmb8AAAAAAAAAAAAAgD8AAAAADB/Hvs3MDD8MH8c+t08bJM3MDD/NzAw/t08bJM3MDD/NzAw/DB/Hvs3MDD8MH8c+Fe/DvgAAAABeg2w/DB/Hvs3MDD8MH8c+XoNsvwAAAAAV78M+Fe/DvgAAAABeg2w/Fe/DvgAAAABeg2w/XoNsvwAAAAAV78M+AAAAAJqZmb8AAAAAAAAAAAAAgD8AAAAAzcwMv83MDD+3T5skDB/Hvs3MDD8MH8c+DB/Hvs3MDD8MH8c+zcwMv83MDD+3T5skXoNsvwAAAAAV78M+zcwMv83MDD+3T5skXoNsvwAAAAAV78O+XoNsvwAAAAAV78M+XoNsvwAAAAAV78M+XoNsvwAAAAAV78O+AAAAAJqZmb8AAAAAAAAAAAAAgD8AAAAADB/Hvs3MDD8MH8e+zcwMv83MDD+3T5skzcwMv83MDD+3T5skDB/Hvs3MDD8MH8e+XoNsvwAAAAAV78O+DB/Hvs3MDD8MH8e+Fe/DvgAAAABeg2y/XoNsvwAAAAAV78O+XoNsvwAAAAAV78O+Fe/DvgAAAABeg2y/AAAAAJqZmb8AAAAAAAAAAAAAgD8AAAAAkvfopM3MDD/NzAy/DB/Hvs3MDD8MH8e+DB/Hvs3MDD8MH8e+kvfopM3MDD/NzAy/Fe/DvgAAAABeg2y/kvfopM3MDD/NzAy/Fe/DPgAAAABeg2y/Fe/DvgAAAABeg2y/Fe/DvgAAAABeg2y/Fe/DPgAAAABeg2y/AAAAAJqZmb8AAAAAAAAAAAAAgD8AAAAADB/HPs3MDD8MH8e+kvfopM3MDD/NzAy/kvfopM3MDD/NzAy/DB/HPs3MDD8MH8e+Fe/DPgAAAABeg2y/DB/HPs3MDD8MH8e+XoNsPwAAAAAV78O+Fe/DPgAAAABeg2y/Fe/DPgAAAABeg2y/XoNsPwAAAAAV78O+AAAAAJqZmb8AAAAAAAAAAAAAgD8AAAAAzcwMP83MDD8AAAAADB/HPs3MDD8MH8e+DB/HPs3MDD8MH8e+zcwMP83MDD8AAAAAXoNsPwAAAAAV78O+zcwMP83MDD8AAAAAXoNsPwAAAAAV78M+XoNsPwAAAAAV78O+XoNsPwAAAAAV78O+XoNsPwAAAAAV78M+AAAAAJqZmb8AAAAA"
+  }
+ ]
+}

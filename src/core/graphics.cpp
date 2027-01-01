@@ -42,14 +42,12 @@ Bitmap rgba(std::span<const BYTE> pixels, UINT w, UINT h, UINT side) {
         w * h * 4, const_cast<BYTE*>(pixels.data()), bitmap.put()));
     return scale(bitmap.get(), side);
 }
-void writePng(const Bitmap& bitmap, const wchar_t* path) {
+namespace {
+void encodePng(const Bitmap& bitmap, IWICStream* stream) {
     auto wic = imaging();
-    wil::com_ptr<IWICStream> stream;
-    THROW_IF_FAILED(wic->CreateStream(stream.put()));
-    THROW_IF_FAILED(stream->InitializeFromFilename(path, GENERIC_WRITE));
     wil::com_ptr<IWICBitmapEncoder> encoder;
     THROW_IF_FAILED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, encoder.put()));
-    THROW_IF_FAILED(encoder->Initialize(stream.get(), WICBitmapEncoderNoCache));
+    THROW_IF_FAILED(encoder->Initialize(stream, WICBitmapEncoderNoCache));
     wil::com_ptr<IWICBitmapFrameEncode> frame;
     THROW_IF_FAILED(encoder->CreateNewFrame(frame.put(), nullptr));
     THROW_IF_FAILED(frame->Initialize(nullptr));
@@ -65,6 +63,30 @@ void writePng(const Bitmap& bitmap, const wchar_t* path) {
     THROW_IF_FAILED(frame->WriteSource(converted.get(), nullptr));
     THROW_IF_FAILED(frame->Commit());
     THROW_IF_FAILED(encoder->Commit());
+}
+}
+void writePng(const Bitmap& bitmap, const wchar_t* path) {
+    wil::com_ptr<IWICStream> stream;
+    THROW_IF_FAILED(imaging()->CreateStream(stream.put()));
+    THROW_IF_FAILED(stream->InitializeFromFilename(path, GENERIC_WRITE));
+    encodePng(bitmap, stream.get());
+}
+Buffer pngBytes(const Bitmap& bitmap) {
+    wil::com_ptr<IStream> memory;
+    THROW_IF_FAILED(CreateStreamOnHGlobal(nullptr, TRUE, memory.put()));
+    wil::com_ptr<IWICStream> stream;
+    THROW_IF_FAILED(imaging()->CreateStream(stream.put()));
+    THROW_IF_FAILED(stream->InitializeFromIStream(memory.get()));
+    encodePng(bitmap, stream.get());
+    STATSTG stat{};
+    THROW_IF_FAILED(memory->Stat(&stat, STATFLAG_NONAME));
+    THROW_HR_IF(E_OUTOFMEMORY, stat.cbSize.QuadPart > maxInput);
+    Buffer out(static_cast<size_t>(stat.cbSize.QuadPart));
+    THROW_IF_FAILED(memory->Seek({}, STREAM_SEEK_SET, nullptr));
+    ULONG read{};
+    THROW_IF_FAILED(memory->Read(out.data(), static_cast<ULONG>(out.size()), &read));
+    THROW_HR_IF(E_FAIL, read != out.size());
+    return out;
 }
 wil::com_ptr<IStream> memoryStream(Bytes bytes) {
     auto input = IByteStream::fromMemory(bytes);
@@ -87,11 +109,24 @@ bool lightTheme() {
     if (rc != ERROR_SUCCESS && rc != ERROR_FILE_NOT_FOUND) log("Cannot read AppsUseLightTheme");
     return rc != ERROR_SUCCESS || light != 0;
 }
+namespace {
+// Direct2D drops its software-rasterizer state when the last factory is released, which costs ~15 ms on the next
+// Canvas. One thread-safe factory therefore lives for the whole process; it is deliberately never released so that
+// nothing touches d2d1.dll while this DLL or the host process is detaching.
+ID2D1Factory* sharedFactory() {
+    static ID2D1Factory* const instance = [] {
+        ID2D1Factory* created{};
+        THROW_IF_FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, &created));
+        return created;
+    }();
+    return instance;
+}
+}
 Canvas::Canvas(UINT side) {
     THROW_HR_IF(E_INVALIDARG, !side || side > maxSide);
     THROW_IF_FAILED(imaging()->CreateBitmap(side, side, GUID_WICPixelFormat32bppPBGRA,
         WICBitmapCacheOnLoad, bitmap_.put()));
-    THROW_IF_FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory.put()));
+    factory = sharedFactory();
     THROW_IF_FAILED(factory->CreateWicBitmapRenderTarget(bitmap_.get(),
         D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96),

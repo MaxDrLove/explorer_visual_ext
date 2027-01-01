@@ -17,10 +17,10 @@ std::wstring Language::locale() const {
     return name;
 }
 
-std::wstring_view Language::text(std::wstring_view english) const noexcept {
-    if (!french()) return english;
-    struct Translation { std::wstring_view source, target; };
-    static constexpr Translation translations[]{
+namespace {
+using Translation = std::pair<std::wstring_view, std::wstring_view>;
+// New strings live in per-area files (src/core/i18n/*.inc): one `{L"English", L"Français"},` entry per line.
+constexpr Translation kTranslations[]{
         {L"Handler", L"Gestionnaire"},
         {L"Comment", L"Commentaire"},
         {L"Channels", L"Canaux"},
@@ -50,6 +50,10 @@ std::wstring_view Language::text(std::wstring_view english) const noexcept {
         {L"Show file properties", L"Afficher les propriétés du fichier"},
         {L"Export a thumbnail", L"Exporter une vignette"},
         {L"Export the preview pane image", L"Exporter l’image du volet de prévisualisation"},
+        {L"Write the file-type icons", L"Écrire les icônes de type de fichier"},
+        {L"Start the preview at row N", L"Commencer l’aperçu à la ligne N"},
+        {L"Visible rows", L"Lignes affichées"},
+        {L"Expected a row number after --first", L"Numéro de ligne attendu après --first"},
         {L"Expected language auto, en or fr", L"Langue attendue : auto, en ou fr"},
         {L"Unsupported, blocked or disabled extension", L"Extension non prise en charge, interdite ou désactivée"},
         {L"Expected PNG output and a size between 1 and 2048", L"Sortie PNG et taille entre 1 et 2048 attendues"},
@@ -58,7 +62,7 @@ std::wstring_view Language::text(std::wstring_view english) const noexcept {
         {L"Short stream read", L"Lecture incomplète du flux"},
         {L"Missing stream", L"Flux manquant"},
         {L"Cannot determine stream length", L"Impossible de déterminer la longueur du flux"},
-        {L"Empty stream or stream exceeds 512 MiB", L"Flux vide ou dépassant 512 Mio"},
+        {L"Empty stream or stream too large", L"Flux vide ou trop volumineux"},
         {L"Cannot open file", L"Impossible d’ouvrir le fichier"},
         {L"Invalid memory size", L"Taille mémoire non valide"},
         {L"Cannot create memory stream", L"Impossible de créer le flux mémoire"},
@@ -119,9 +123,61 @@ std::wstring_view Language::text(std::wstring_view english) const noexcept {
         {L"Invalid PIC run", L"Séquence PIC non valide"},
         {L"Truncated PIC sample", L"Échantillon PIC tronqué"},
         {L"Unsupported raster header or dimensions", L"En-tête ou dimensions de l’image non pris en charge"},
-        {L"Raster decode failed", L"Échec du décodage de l’image"}
-    };
-    for (const auto& [source, target] : translations)
+        {L"Raster decode failed", L"Échec du décodage de l’image"},
+        {L"Files", L"Fichiers"},
+        {L"Folders", L"Dossiers"},
+        {L"Uncompressed size", L"Taille décompressée"},
+        {L"file", L"fichier"},
+        {L"files", L"fichiers"},
+        {L"folder", L"dossier"},
+        {L"folders", L"dossiers"},
+        {L"encrypted entry", L"entrée chiffrée"},
+        {L"encrypted entries", L"entrées chiffrées"},
+        {L"more items", L"éléments de plus"},
+        {L"Empty archive", L"Archive vide"},
+        {L"B", L"o"},
+        {L"KiB", L"Kio"},
+        {L"MiB", L"Mio"},
+        {L"GiB", L"Gio"},
+        {L"TiB", L"Tio"},
+        {L"Invalid ZIP archive", L"Archive ZIP non valide"},
+        {L"Invalid ZIP64 locator", L"Localisateur ZIP64 non valide"},
+        {L"Invalid ZIP64 record", L"Enregistrement ZIP64 non valide"},
+        {L"Archive index too large", L"Index de l’archive trop volumineux"},
+        {L"Invalid or unsupported ZIP archive", L"Archive ZIP non valide ou non prise en charge"},
+        {L"Invalid ZIP entry", L"Entrée ZIP non valide"},
+        {L"image", L"image"},
+        {L"images", L"images"},
+        {L"No supported image in icon file", L"Aucune image prise en charge dans le fichier d’icône"},
+        {L"Invalid or unsupported icon file", L"Fichier d’icône non valide ou non pris en charge"},
+        {L"Invalid or unsupported image", L"Image non valide ou non prise en charge"},
+        {L"No WIC codec is installed for this format", L"Aucun codec WIC n’est installé pour ce format"},
+        {L"Truncated farbfeld", L"Farbfeld tronqué"},
+        {L"Invalid farbfeld header", L"En-tête farbfeld non valide"},
+        {L"Archive is too complex", L"Archive trop complexe"},
+#include "i18n/shell.inc"
+#include "i18n/archive_core.inc"
+#include "i18n/archive_lzma.inc"
+#include "i18n/archive_stream.inc"
+#include "i18n/documents.inc"
+#include "i18n/containers.inc"
+#include "i18n/images.inc"
+#include "i18n/raw_codecs.inc"
+#include "i18n/model_extra.inc"
+#include "i18n/scene.inc"
+#include "i18n/toolpath.inc"
+#include "i18n/assets.inc"
+#include "i18n/data.inc"
+#include "i18n/text_extra.inc"
+#include "i18n/structured.inc"
+};
+}
+
+std::span<const Translation> Language::translations() noexcept { return kTranslations; }
+
+std::wstring_view Language::text(std::wstring_view english) const noexcept {
+    if (!french()) return english;
+    for (const auto& [source, target] : kTranslations)
         if (source == english) return target;
     return english;
 }

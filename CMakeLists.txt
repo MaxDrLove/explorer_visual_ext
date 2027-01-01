@@ -9,9 +9,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-option(ENABLE_EXTRA_CODECS "Build reserved image format descriptors" OFF)
-option(ENABLE_EXTRA_3D "Build reserved 3D format descriptors" OFF)
-option(ENABLE_EBOOK "Build reserved document format descriptors" OFF)
+option(ENABLE_EXTRA_CODECS "Extra image codecs: EXR, KTX, XCF, Paint.NET, Affinity, CorelDRAW, EPS/AI, more RAW makers, HEIF/AVIF/JXL/DDS" ON)
+option(ENABLE_EXTRA_3D "Extra 3D and CAD formats: glTF, FBX, Collada, USD, VRML, X3D, AMF, G-code, DXF, STEP, IGES" ON)
+option(ENABLE_EBOOK "Books, comics and office documents: EPUB, MOBI, FB2, DjVu, ODF, CBZ/CBR/CB7/CBT" ON)
 
 include(CheckCXXCompilerFlag)
 check_cxx_compiler_flag("/std:c++23" HAS_STD_23)
@@ -40,9 +40,8 @@ FetchContent_Declare(miniz URL https://codeload.github.com/richgel999/miniz/zip/
 FetchContent_MakeAvailable(miniz)
 target_compile_definitions(miniz PUBLIC MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
 
-add_library(visual_core STATIC
-  src/core/registry.cpp src/core/language.cpp src/core/graphics.cpp src/core/svg.cpp
-  src/core/raster.cpp src/core/raw.cpp src/core/model.cpp src/core/text.cpp)
+file(GLOB CORE_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/core/*.cpp")
+add_library(visual_core STATIC ${CORE_SOURCES})
 target_include_directories(visual_core PUBLIC src/core)
 target_include_directories(visual_core SYSTEM PUBLIC "${wil_SOURCE_DIR}/include"
   PRIVATE "${stb_SOURCE_DIR}" "${json_SOURCE_DIR}/single_include")
@@ -53,6 +52,11 @@ target_compile_definitions(visual_core PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LE
 target_link_libraries(visual_core PUBLIC ole32 uuid windowscodecs shlwapi
   d2d1 dwrite d3d11 dxgi xmllite advapi32 PRIVATE miniz)
 target_precompile_headers(visual_core PRIVATE src/core/core.h)
+# Optional third-party decoders live in cmake/modules/*.cmake (one file per feature, evaluated after visual_core exists).
+file(GLOB MODULE_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/modules/*.cmake")
+foreach(module ${MODULE_FILES})
+  include("${module}")
+endforeach()
 
 add_library(explorer_visual_ext SHARED src/shell/server.cpp src/shell/registration.cpp
   src/shell/explorer_visual_ext.def)
@@ -61,7 +65,8 @@ add_executable(eve-cli src/cli/main.cpp)
 target_include_directories(eve-cli SYSTEM PRIVATE "${json_SOURCE_DIR}/single_include")
 target_link_libraries(eve-cli PRIVATE visual_core)
 enable_testing()
-add_executable(visual_core_tests tests/core_tests.cpp)
+file(GLOB TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/t_*.cpp")
+add_executable(visual_core_tests tests/test_main.cpp ${TEST_SOURCES})
 target_link_libraries(visual_core_tests PRIVATE visual_core miniz)
 add_test(NAME visual_core_tests COMMAND visual_core_tests)
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/test-profile/ExplorerVisualExt/config.json"
@@ -70,7 +75,7 @@ add_test(NAME visual_cli_tests COMMAND "${CMAKE_COMMAND}" "-DCLI=$<TARGET_FILE:e
   -P "${CMAKE_SOURCE_DIR}/tests/cli_tests.cmake")
 add_executable(visual_shell_tests tests/shell_tests.cpp)
 target_include_directories(visual_shell_tests PRIVATE src/shell)
-target_link_libraries(visual_shell_tests PRIVATE visual_core propsys)
+target_link_libraries(visual_shell_tests PRIVATE visual_core propsys miniz)
 add_dependencies(visual_shell_tests explorer_visual_ext)
 add_test(NAME visual_shell_tests COMMAND "${CMAKE_COMMAND}"
   "-DTEST_EXE=$<TARGET_FILE:visual_shell_tests>" "-DDLL=$<TARGET_FILE:explorer_visual_ext>"

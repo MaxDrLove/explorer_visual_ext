@@ -1,0 +1,42 @@
+diff --git a/src/router.ts b/src/router.ts
+index 4f2a9c1..b83e7d0 100644
+--- a/src/router.ts
++++ b/src/router.ts
+@@ -12,14 +12,19 @@ export interface Route {
+   handler: Handler;
+ }
+ 
+-export function match(routes: Route[], path: string): Route | undefined {
+-  for (const route of routes) {
+-    if (route.path === path) return route;
+-  }
+-  return undefined;
++export function match(routes: Route[], path: string): Match | undefined {
++  const clean = path.split("?")[0].replace(/\/+$/, "") || "/";
++  for (const route of routes) {
++    const params = route.pattern.exec(clean);
++    if (params) return { route, params: params.groups ?? {} };
++  }
++  return undefined;
+ }
+ 
+ export function navigate(to: string): void {
+-  window.location.assign(to);
++  history.pushState({}, "", to);
++  window.dispatchEvent(new PopStateEvent("popstate"));
+ }
+diff --git a/tests/router.test.ts b/tests/router.test.ts
+index 91d0e4b..0c5a2f8 100644
+--- a/tests/router.test.ts
++++ b/tests/router.test.ts
+@@ -3,6 +3,11 @@ import { match } from "../src/router";
+ describe("match", () => {
+   it("finds an exact path", () => {
+-    expect(match(routes, "/about")?.path).toBe("/about");
++    expect(match(routes, "/about")?.route.path).toBe("/about");
+   });
++
++  it("ignores the query string and trailing slashes", () => {
++    expect(match(routes, "/about/?tab=team")?.route.path).toBe("/about");
++  });
+ });

@@ -137,6 +137,7 @@ Result<Bitmap> draw(const Document& doc, UINT side, bool preview) {
 }
 class VectorSvgHandler final : public IFormatHandler {
     std::string_view name() const noexcept override { return "VectorSvgHandler"; }
+    uint64_t max_size() const noexcept override { return 4 * MiB; }
     std::span<const std::string_view> extensions() const noexcept override {
         static constexpr std::string_view list[]{".svg", ".svgz"};
         return list;
@@ -145,7 +146,11 @@ class VectorSvgHandler final : public IFormatHandler {
         return ext == ".svgz" ? chars(b).starts_with("\x1f\x8b\x08") :
             chars(b).substr(0, 65536).contains("<svg");
     }
-    Result<Bitmap> render_thumbnail(const Document& d, UINT side) const override { return draw(d, side, false); }
+    Result<Bitmap> render_thumbnail(const Document& d, UINT side) const override {
+        auto bitmap = draw(d, side, false);
+        if (bitmap) stampBadge(*bitmap, d);
+        return bitmap;
+    }
     Result<Bitmap> render_preview(const Document& d, UINT side) const override { return draw(d, side, true); }
     Result<Properties> read_properties(const Document& doc) const override {
         auto svg = inspect(doc);

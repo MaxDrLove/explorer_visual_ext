@@ -2,8 +2,14 @@
 #include <shobjidl.h>
 #include <thumbcache.h>
 #include <propkey.h>
+#include <shlwapi.h>
+#include <miniz.h>
 #include <bit>
+#include <filesystem>
+#include <format>
+#include <fstream>
 #include <iostream>
+#include <vector>
 
 namespace {
 using namespace eve;
@@ -67,9 +73,168 @@ void providers(HMODULE dll, const wchar_t* file) {
     }
     THROW_HR_IF(E_FAIL, canUnload() != S_OK);
 }
+// Pixels of a window's client area as the window draws them for WM_PRINTCLIENT (B, G, R, unused).
+std::vector<BYTE> capture(HWND window) {
+    RECT r{};
+    THROW_IF_WIN32_BOOL_FALSE(GetClientRect(window, &r));
+    BITMAPINFO info{};
+    info.bmiHeader = {.biSize = sizeof(BITMAPINFOHEADER), .biWidth = r.right, .biHeight = -r.bottom,
+                      .biPlanes = 1, .biBitCount = 32, .biCompression = BI_RGB};
+    void* bits{};
+    wil::unique_hbitmap dib(CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0));
+    THROW_LAST_ERROR_IF(!dib);
+    wil::unique_hdc dc(CreateCompatibleDC(nullptr));
+    THROW_LAST_ERROR_IF(!dc);
+    auto old = SelectObject(dc.get(), dib.get());
+    SendMessageW(window, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc.get()), PRF_CLIENT);
+    SelectObject(dc.get(), old);
+    const auto* first = static_cast<const BYTE*>(bits);
+    return {first, first + size_t(r.right) * size_t(r.bottom) * 4};
+}
+// A ZIP listing `count` empty files spread over folders: long enough to need scrolling once the count is large.
+std::filesystem::path makeListing(size_t count) {
+    mz_zip_archive zip{};
+    THROW_HR_IF(E_FAIL, !mz_zip_writer_init_heap(&zip, 0, 0));
+    auto close = wil::scope_exit([&] { mz_zip_writer_end(&zip); });
+    for (size_t i = 0; i < count; ++i) {
+        const auto name = std::format("folder{:02}/file{:03}.txt", i / 20, i);
+        THROW_HR_IF(E_FAIL, !mz_zip_writer_add_mem(&zip, name.c_str(), "", 0, 0));
+    }
+    void* data{};
+    size_t size{};
+    THROW_HR_IF(E_FAIL, !mz_zip_writer_finalize_heap_archive(&zip, &data, &size));
+    auto release = wil::scope_exit([&] { mz_free(data); });
+    const auto path = std::filesystem::temp_directory_path() / std::format("eve-scroll-{}-{}.zip", GetCurrentProcessId(), count);
+    std::ofstream out(path, std::ios::binary);
+    out.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
+    out.close();
+    THROW_HR_IF(E_FAIL, !out);
+    return path;
+}
+// Keyboard, wheel, scroll-bar drag and resize on a Preview pane. A listing that fits must not react to any of them.
+void scrolling(HMODULE dll, const std::filesystem::path& file, bool scrolls) {
+    const auto getClass = entry<GetClass>(dll, "DllGetClassObject");
+    auto input = IByteStream::fromFile(file.c_str());
+    if (!input) THROW_HR(input.error().hr);
+    auto stream = (*input)->rewind();
+    auto preview = create(getClass, __uuidof(shell::Preview), stream.get()).query<IPreviewHandler>();
+    auto window = preview.query<IOleWindow>();
+    wil::unique_hwnd parent(CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 400, 400, nullptr, nullptr, nullptr, nullptr));
+    THROW_LAST_ERROR_IF(!parent);
+    RECT rect{0, 0, 400, 400};
+    THROW_IF_FAILED(preview->SetWindow(parent.get(), &rect));
+    THROW_IF_FAILED(preview->DoPreview());
+    HWND child{};
+    THROW_IF_FAILED(window->GetWindow(&child));
+
+    // A STATIC control is transparent to the mouse by default: real clicks and wheel turns would go to the host instead.
+    THROW_HR_IF(E_FAIL, SendMessageW(child, WM_NCHITTEST, 0, MAKELPARAM(10, 10)) != HTCLIENT);
+
+    const auto top = capture(child);
+    const auto key = [&](WPARAM code) { SendMessageW(child, WM_KEYDOWN, code, 0); return capture(child); };
+    const auto wheel = [&](int delta) {
+        SendMessageW(child, WM_MOUSEWHEEL, MAKEWPARAM(0, delta), MAKELPARAM(20, 20));
+        return capture(child);
+    };
+    const auto mouse = [&](UINT message, int x, int y) {
+        SendMessageW(child, message, message == WM_LBUTTONUP ? 0 : MK_LBUTTON, MAKELPARAM(x, y));
+        return capture(child);
+    };
+    if (!scrolls) {
+        THROW_HR_IF(E_FAIL, key(VK_NEXT) != top || key(VK_END) != top || key(VK_DOWN) != top);
+        THROW_HR_IF(E_FAIL, wheel(-WHEEL_DELTA) != top);
+        THROW_HR_IF(E_FAIL, mouse(WM_LBUTTONDOWN, 395, 395) != top || GetCapture() == child);
+        mouse(WM_LBUTTONUP, 395, 395);
+        return;
+    }
+    THROW_HR_IF(E_FAIL, key(VK_UP) != top || key(VK_PRIOR) != top);   // already at the top
+    const auto page = key(VK_NEXT);
+    THROW_HR_IF(E_FAIL, page == top);
+    const auto line = key(VK_UP);
+    THROW_HR_IF(E_FAIL, line == page || line == top);
+    THROW_HR_IF(E_FAIL, key(VK_DOWN) != page);
+    THROW_HR_IF(E_FAIL, key(VK_HOME) != top);
+    const auto bottom = key(VK_END);
+    THROW_HR_IF(E_FAIL, bottom == top || bottom == page);
+    THROW_HR_IF(E_FAIL, key(VK_NEXT) != bottom || key(VK_DOWN) != bottom);   // already at the end
+    THROW_HR_IF(E_FAIL, key('A') != bottom);                                 // other keys belong to the host
+    THROW_HR_IF(E_FAIL, key(VK_HOME) != top);
+
+    // One notch moves a few rows, a fraction of a notch accumulates, and the way back is exact.
+    const auto notch = wheel(-WHEEL_DELTA);
+    THROW_HR_IF(E_FAIL, notch == top || wheel(WHEEL_DELTA) != top);
+    THROW_HR_IF(E_FAIL, wheel(-WHEEL_DELTA / 2) != top);
+    THROW_HR_IF(E_FAIL, wheel(-WHEEL_DELTA / 2) != notch);
+    THROW_HR_IF(E_FAIL, wheel(WHEEL_DELTA) != top);
+
+    // The scroll bar at the right edge: pressing near the bottom jumps to the end, dragging back up returns to the top.
+    THROW_HR_IF(E_FAIL, mouse(WM_LBUTTONDOWN, 200, 395) != top);             // not on the bar
+    mouse(WM_LBUTTONUP, 200, 395);
+    THROW_HR_IF(E_FAIL, mouse(WM_LBUTTONDOWN, 395, 395) != bottom || GetCapture() != child);
+    THROW_HR_IF(E_FAIL, mouse(WM_MOUSEMOVE, 395, 2) != top);
+    mouse(WM_LBUTTONUP, 395, 2);
+    THROW_HR_IF(E_FAIL, GetCapture() == child || mouse(WM_MOUSEMOVE, 395, 395) != top);
+
+    // Keys reach the preview through the host's accelerator hook only while it owns the focus.
+    MSG message{child, WM_KEYDOWN, VK_NEXT, 0};
+    ::SetFocus(nullptr);
+    THROW_HR_IF(E_FAIL, preview->TranslateAccelerator(&message) != S_FALSE || capture(child) != top);
+    if (SUCCEEDED(preview->SetFocus()) && GetFocus() == child) {
+        THROW_HR_IF(E_FAIL, preview->TranslateAccelerator(&message) != S_OK || capture(child) != page);
+        message.wParam = VK_TAB;
+        THROW_HR_IF(E_FAIL, preview->TranslateAccelerator(&message) != S_FALSE);
+    }
+    key(VK_HOME);
+
+    // A resize is scaled at once and redrawn at the new resolution when the debounce timer fires.
+    rect = {0, 0, 800, 800};
+    THROW_IF_FAILED(preview->SetRect(&rect));
+    const auto scaled = capture(child);
+    THROW_HR_IF(E_FAIL, scaled.size() != size_t(800) * 800 * 4);
+    SendMessageW(child, WM_TIMER, 2, 0);
+    THROW_HR_IF(E_FAIL, capture(child) == scaled);
+    THROW_HR_IF(E_FAIL, key(VK_END) == scaled);
+    THROW_IF_FAILED(preview->Unload());
+    THROW_HR_IF(E_FAIL, IsWindow(child) != FALSE);
+}
+// A handler that keeps the stream it was given keeps the file open. Unload must drop every reference, also when the host
+// destroyed its window first, and a handler that is never unloaded must release the stream when it is destroyed.
+void lifetime(HMODULE dll) {
+    const auto getClass = entry<GetClass>(dll, "DllGetClassObject");
+    const auto file = makeListing(7);
+    auto removeFile = wil::scope_exit([&] {
+        std::error_code ignored;
+        std::filesystem::remove(file, ignored);
+    });
+    wil::com_ptr<IStream> stream;
+    THROW_IF_FAILED(SHCreateStreamOnFileEx(file.c_str(), STGM_READ | STGM_SHARE_DENY_WRITE, FILE_ATTRIBUTE_NORMAL,
+                                           FALSE, nullptr, stream.put()));
+    const auto references = [&] { stream->AddRef(); return stream->Release(); };
+    THROW_HR_IF(E_FAIL, references() != 1);
+    enum class End { unload, hostClosed, released };
+    for (const auto end : {End::unload, End::hostClosed, End::released}) {
+        wil::unique_hwnd parent(CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 400, 400, nullptr, nullptr, nullptr, nullptr));
+        THROW_LAST_ERROR_IF(!parent);
+        auto preview = create(getClass, __uuidof(shell::Preview), stream.get()).query<IPreviewHandler>();
+        RECT rect{0, 0, 400, 400};
+        THROW_IF_FAILED(preview->SetWindow(parent.get(), &rect));
+        THROW_IF_FAILED(preview->DoPreview());
+        THROW_HR_IF(E_FAIL, references() == 1);
+        if (end == End::hostClosed) parent.reset();
+        if (end != End::released) {
+            THROW_IF_FAILED(preview->Unload());
+            THROW_HR_IF(E_FAIL, references() != 1);   // dropped while the handler object is still alive
+        }
+        preview.reset();
+        THROW_HR_IF(E_FAIL, references() != 1);
+    }
+    stream.reset();
+    THROW_HR_IF(E_FAIL, !DeleteFileW(file.c_str()));   // the stream denied deletion while it was open
+}
 void registration(HMODULE dll, const wchar_t* filename) {
     auto config = HandlerRegistry::configured();
-    THROW_HR_IF(E_FAIL, !config || config->lookup(".RS") || !config->lookup(".md") || !config->lookup(".cpp"));
+    THROW_HR_IF(E_FAIL, !config || config->lookup(".RS") || !config->lookup(".md") || !config->lookup(".cpp") ||
+                        !config->lookup(".lua"));
     wil::unique_hkey hive, classes;
     THROW_IF_WIN32_ERROR(RegLoadAppKeyW(filename, hive.put(), KEY_ALL_ACCESS, REG_PROCESS_APPKEY, 0));
     THROW_IF_WIN32_ERROR(RegCreateKeyExW(hive.get(), L"Software\\Classes", 0, nullptr, 0,
@@ -80,12 +245,29 @@ void registration(HMODULE dll, const wchar_t* filename) {
     auto restoreClasses = wil::scope_exit([] { LOG_IF_WIN32_ERROR(RegOverridePredefKey(HKEY_CLASSES_ROOT, nullptr)); });
     constexpr auto foreign = L".md\\ShellEx\\{e357fccd-a995-4576-b01f-234630154e96}";
     constexpr auto expected = L".qoi\\ShellEx\\{e357fccd-a995-4576-b01f-234630154e96}";
+    constexpr auto preview = L"\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}";
     const wchar_t other[] = L"{00000000-0000-0000-0000-000000000001}";
+    const wchar_t genericText[] = L"{1531d583-8375-4d3f-b5fb-d23bbd169f22}";
+    const auto seed = [&](const std::wstring& path, const wchar_t* data) {
+        THROW_IF_WIN32_ERROR(RegSetKeyValueW(classes.get(), path.c_str(), nullptr, REG_SZ, data,
+            static_cast<DWORD>((wcslen(data) + 1) * sizeof(wchar_t))));
+    };
     THROW_IF_WIN32_ERROR(RegSetKeyValueW(classes.get(), foreign, nullptr, REG_SZ, other, sizeof(other)));
-    auto value = [&](const wchar_t* path) {
+    // Owners of the preview slot: a generic text previewer and perceived types are replaceable; real owners are not.
+    seed(std::wstring(L"SystemFileAssociations\\.css") + preview, genericText);
+    seed(std::wstring(L"SystemFileAssociations\\.json") + preview, other);
+    seed(L".yaml", L"Vendor.Yaml");
+    seed(std::wstring(L"Vendor.Yaml") + preview, other);
+    seed(std::wstring(L"SystemFileAssociations\\text") + preview, other);
+    // A generic text previewer that the user set up by hand in HKCU for one extension is left alone, not fought over.
+    seed(std::wstring(L".lua") + preview, genericText);
+    // Another product's thumbnails for .zip stay in place: archives only ever get the preview slot.
+    constexpr auto zipThumbnail = L".zip\\ShellEx\\{e357fccd-a995-4576-b01f-234630154e96}";
+    seed(zipThumbnail, other);
+    auto value = [&](const std::wstring& path) {
         wchar_t buf[128]{};
         DWORD n = sizeof(buf);
-        auto rc = RegGetValueW(classes.get(), path, nullptr, RRF_RT_REG_SZ, nullptr, buf, &n);
+        auto rc = RegGetValueW(classes.get(), path.c_str(), nullptr, RRF_RT_REG_SZ, nullptr, buf, &n);
         if (rc != ERROR_FILE_NOT_FOUND && rc != ERROR_PATH_NOT_FOUND) THROW_IF_WIN32_ERROR(rc);
         return std::wstring(buf);
     };
@@ -94,7 +276,25 @@ void registration(HMODULE dll, const wchar_t* filename) {
     THROW_IF_FAILED(add());
     THROW_IF_FAILED(add());
     THROW_HR_IF(E_FAIL, value(expected).empty() || value(foreign) != other);
+    // Native archives are previewed but never get a thumbnail provider or an icon of ours.
+    size_t archives = 0;
+    for (const auto ext : HandlerRegistry::kPreviewOnly) {
+        if (!config->lookup(ext)) continue;
+        ++archives;
+        const std::wstring suffix(ext.begin(), ext.end());
+        THROW_HR_IF(E_FAIL, value(suffix + preview).empty());
+        THROW_HR_IF(E_FAIL, !value(suffix + L"\\DefaultIcon").empty());
+        if (suffix != L".zip") THROW_HR_IF(E_FAIL, !value(suffix + L"\\ShellEx\\{e357fccd-a995-4576-b01f-234630154e96}").empty());
+    }
+    THROW_HR_IF(E_FAIL, archives == 0 || value(zipThumbnail) != other);
     THROW_HR_IF(E_FAIL, !value(L".rs\\ShellEx\\{e357fccd-a995-4576-b01f-234630154e96}").empty());
+    THROW_HR_IF(E_FAIL, value(std::wstring(L".css") + preview).empty());
+    THROW_HR_IF(E_FAIL, value(std::wstring(L".toml") + preview).empty());
+    THROW_HR_IF(E_FAIL, !value(std::wstring(L".json") + preview).empty());
+    THROW_HR_IF(E_FAIL, !value(std::wstring(L".yaml") + preview).empty());
+    THROW_HR_IF(E_FAIL, value(std::wstring(L".lua") + preview) != genericText);
+    // Extensions with a competing thumbnail provider are replaced in HKCU only.
+    THROW_HR_IF(E_FAIL, value(L".svg\\ShellEx\\{e357fccd-a995-4576-b01f-234630154e96}").empty());
     for (const auto ext : HandlerRegistry::kWindowsNativeBlocklist) {
         const std::wstring suffix(ext.begin(), ext.end());
         wil::unique_hkey key;
@@ -103,8 +303,64 @@ void registration(HMODULE dll, const wchar_t* filename) {
     THROW_IF_FAILED(remove());
     THROW_IF_FAILED(remove());
     THROW_HR_IF(E_FAIL, !value(expected).empty() || value(foreign) != other);
+    THROW_HR_IF(E_FAIL, !value(std::wstring(L".css") + preview).empty());
+    THROW_HR_IF(E_FAIL, value(std::wstring(L"SystemFileAssociations\\.json") + preview) != other);
+    THROW_HR_IF(E_FAIL, value(L".yaml") != L"Vendor.Yaml");
+    THROW_HR_IF(E_FAIL, value(std::wstring(L".lua") + preview) != genericText);
+    THROW_HR_IF(E_FAIL, value(zipThumbnail) != other || !value(std::wstring(L".zip") + preview).empty());
+    for (const auto ext : HandlerRegistry::kPreviewOnly) {
+        const std::wstring suffix(ext.begin(), ext.end());
+        wil::unique_hkey archive;
+        THROW_HR_IF(E_FAIL, suffix != L".zip" && RegOpenKeyExW(classes.get(), suffix.c_str(), 0, KEY_READ, archive.put()) == ERROR_SUCCESS);
+    }
     wil::unique_hkey leftover;
     THROW_HR_IF(E_FAIL, RegOpenKeyExW(classes.get(), L".qoi", 0, KEY_READ, leftover.put()) == ERROR_SUCCESS);
+    THROW_HR_IF(E_FAIL, RegOpenKeyExW(classes.get(), L".svg", 0, KEY_READ, leftover.put()) == ERROR_SUCCESS);
+
+    // A checkout that was moved leaves entries of ours pointing at the old folder: they follow the DLL on install and go
+    // away on uninstall. A server with another file name is someone else's: it is refused and never removed.
+    wchar_t self[MAX_PATH]{};
+    THROW_LAST_ERROR_IF(!GetModuleFileNameW(dll, self, ARRAYSIZE(self)));
+    const auto iconFolder = std::filesystem::path(self).parent_path() / L"icons";
+    const auto iconFile = iconFolder / L"lua.ico";
+    std::error_code ignored;
+    const bool madeFolder = std::filesystem::create_directories(iconFolder, ignored);
+    auto removeIcon = wil::scope_exit([&] {
+        std::filesystem::remove(iconFile, ignored);
+        if (madeFolder) std::filesystem::remove(iconFolder, ignored);
+    });
+    {
+        std::ofstream icon(iconFile, std::ios::binary);
+        icon << "icon";
+        THROW_HR_IF(E_FAIL, !icon);
+    }
+    wchar_t thumbId[39]{};
+    THROW_HR_IF(E_FAIL, !StringFromGUID2(__uuidof(shell::Thumbnail), thumbId, ARRAYSIZE(thumbId)));
+    const auto thumbClass = std::wstring(L"CLSID\\") + thumbId;
+    const auto thumbServer = thumbClass + L"\\InprocServer32";
+    const std::wstring iconKey = L".lua\\DefaultIcon";
+    const auto exists = [&](const std::wstring& path) {
+        wil::unique_hkey key;
+        return RegOpenKeyExW(classes.get(), path.c_str(), 0, KEY_READ, key.put()) == ERROR_SUCCESS;
+    };
+    const auto moved = [&] {
+        seed(thumbServer, L"C:\\old\\explorer_visual_ext.dll");
+        seed(iconKey, L"C:\\old\\icons\\lua.ico");
+        const DWORD one = 1;
+        THROW_IF_WIN32_ERROR(RegSetKeyValueW(classes.get(), iconKey.c_str(), L"ExplorerVisualExt.Created", REG_DWORD,
+                                             &one, sizeof(one)));
+    };
+    moved();
+    THROW_IF_FAILED(add());
+    THROW_HR_IF(E_FAIL, _wcsicmp(value(thumbServer).c_str(), self) != 0);
+    THROW_HR_IF(E_FAIL, _wcsicmp(value(iconKey).c_str(), iconFile.c_str()) != 0);
+    moved();
+    THROW_IF_FAILED(remove());
+    THROW_HR_IF(E_FAIL, exists(thumbClass) || exists(iconKey));
+    seed(thumbServer, L"C:\\vendor\\other.dll");
+    THROW_HR_IF(E_FAIL, add() != HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS));
+    THROW_IF_FAILED(remove());
+    THROW_HR_IF(E_FAIL, value(thumbServer) != L"C:\\vendor\\other.dll");
 }
 }
 int wmain(int argc, wchar_t** argv) try {
@@ -114,6 +370,16 @@ int wmain(int argc, wchar_t** argv) try {
     THROW_LAST_ERROR_IF(!dll);
     providers(dll.get(), argv[2]);
     std::cout << "COM: thumbnail, read-only properties, preview and unload OK\n";
+    const auto longListing = makeListing(300), shortListing = makeListing(4);
+    auto removeListings = wil::scope_exit([&] {
+        std::error_code ignored;
+        std::filesystem::remove(longListing, ignored);
+        std::filesystem::remove(shortListing, ignored);
+    });
+    scrolling(dll.get(), longListing, true);
+    scrolling(dll.get(), shortListing, false);
+    lifetime(dll.get());
+    std::cout << "Preview pane: keys, wheel, scroll bar, resize and stream release OK\n";
     registration(dll.get(), argv[3]);
     std::cout << "Private hive: registration, exclusions and removal OK\n";
     return 0;

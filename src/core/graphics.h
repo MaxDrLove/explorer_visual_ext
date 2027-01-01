@@ -10,6 +10,15 @@ Bitmap dib(UINT width, UINT height);
 Bitmap scale(IWICBitmapSource* source, UINT side);
 Bitmap rgba(std::span<const BYTE> pixels, UINT width, UINT height, UINT side);
 void writePng(const Bitmap& bitmap, const wchar_t* path);
+Buffer pngBytes(const Bitmap& bitmap);
+
+// Document-style type icons (white page, coloured band, extension label) used as .ico files
+// and as a corner badge on thumbnails, like the PDF icon.
+Bitmap typeIcon(std::wstring_view label, UINT rgb, UINT side);
+Buffer icoFile(std::wstring_view label, UINT rgb);
+UINT iconColor(std::string_view handler, std::string_view extension);
+std::wstring iconLabel(std::string_view extension);
+void stampBadge(Bitmap& base, const Document& doc);
 wil::com_ptr<IStream> memoryStream(Bytes bytes);
 wil::com_ptr<IXmlReader> xmlReader(Bytes bytes);
 bool lightTheme();

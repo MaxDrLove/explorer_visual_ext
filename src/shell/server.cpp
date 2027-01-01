@@ -1,14 +1,21 @@
 #include "server.h"
+#include "graphics.h"
 #include <shobjidl.h>
 #include <thumbcache.h>
 #include <propkey.h>
 #include <propvarutil.h>
 #include <commctrl.h>
+#include <windowsx.h>
 #include <atomic>
 #include <optional>
 
 namespace eve::shell {
 std::atomic<long> locks{};
+
+template<class... Args>
+void logf(std::format_string<Args...> text, Args&&... args) noexcept try {
+    log(std::format(text, std::forward<Args>(args)...).c_str());
+} catch (...) {}
 
 template<class First, class... Others>
 class Object : public First, public Others... {
@@ -64,7 +71,7 @@ public:
         extension_ = HandlerRegistry::extensionOf(name.get());
         if (!HandlerRegistry{}.lookup(extension_)) return WINCODEC_ERR_UNKNOWNIMAGEFORMAT;
         stream_ = stream;
-        log("Shell stream initialized");
+        logf("Initialize: {}", extension_);
         return S_OK;
     } CATCH_RETURN()
 };
@@ -124,41 +131,224 @@ struct PropertyStore final : Provider<IPropertyStore> {
 };
 
 struct Preview final : Provider<IPreviewHandler, IOleWindow, IObjectWithSite> {
+    static constexpr UINT_PTR resizeTimer = 2;
+    static constexpr int gutter = 18;   // width of the scroll-bar hit area, in displayed pixels
     HWND parent{}, child{};
     RECT rect{};
     wil::com_ptr<IUnknown> site;
     std::optional<Bitmap> image;
+    size_t first{}, visible{}, total{};   // scroll state reported by the handler (`total == 0`: not scrollable)
+    UINT side{};                          // side the current bitmap was rendered for
+    int wheel{};                          // wheel delta not yet converted into rows
+    bool dragging{};
     ~Preview() noexcept override { Unload(); }
-    static LRESULT CALLBACK event(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) noexcept {
+
+    // Pages are square and drawn 1:1, so the window's shorter side decides the resolution.
+    [[nodiscard]] UINT wanted() const noexcept {
+        const LONG width = std::max<LONG>(rect.right - rect.left, 0), height = std::max<LONG>(rect.bottom - rect.top, 0);
+        return static_cast<UINT>(std::clamp<LONG>(std::min(width, height), 320, 2048));
+    }
+    [[nodiscard]] bool scrollable() const noexcept { return total > visible && visible > 0; }
+    [[nodiscard]] RECT destination(const RECT& client) const noexcept {
+        if (!image || !image->width || !image->height) return {};
+        const double factor = std::min(double(client.right) / image->width, double(client.bottom) / image->height);
+        const int cx = std::max(1, static_cast<int>(image->width * factor));
+        const int cy = std::max(1, static_cast<int>(image->height * factor));
+        const int x = (client.right - cx) / 2, y = (client.bottom - cy) / 2;
+        return {x, y, x + cx, y + cy};
+    }
+    [[nodiscard]] int thumbLength(int length) const noexcept {
+        return std::clamp(static_cast<int>(double(length) * double(visible) / double(total)), std::min(24, length), length);
+    }
+    HRESULT render(size_t at) {
+        RETURN_IF_FAILED(ensureDocument());
+        const auto target = wanted();
+        auto page = doc->handler->render_preview_page(*doc, target, at);
+        if (!page) { log(page.error().message.c_str()); return page.error().hr; }
+        side = target;
+        first = page->first;
+        visible = page->visible;
+        total = page->total;
+        image.emplace(std::move(page->bitmap));
+        return S_OK;
+    }
+    // A failed re-render keeps the page that is already on screen.
+    void scrollTo(size_t at) noexcept try {
+        if (!scrollable() || !doc) return;
+        const auto before = first;
+        if (FAILED(render(at))) return;
+        if (child && first != before) InvalidateRect(child, nullptr, FALSE);
+    } catch (...) {
+        log("Scrolling failed");
+    }
+    void scrollBy(long long rows) noexcept {
+        const auto target = std::clamp<long long>(static_cast<long long>(first) + rows, 0, static_cast<long long>(total));
+        scrollTo(static_cast<size_t>(target));
+    }
+    bool key(WPARAM code) noexcept {
+        if (!scrollable()) return false;
+        const long long page = std::max<long long>(1, static_cast<long long>(visible) - 1);
+        switch (code) {
+        case VK_UP: scrollBy(-1); return true;
+        case VK_DOWN: scrollBy(1); return true;
+        case VK_PRIOR: scrollBy(-page); return true;
+        case VK_NEXT: scrollBy(page); return true;
+        case VK_HOME: scrollTo(0); return true;
+        case VK_END: scrollTo(total); return true;
+        default: return false;
+        }
+    }
+    void drag(int y) noexcept {
+        RECT client{};
+        GetClientRect(child, &client);
+        const auto area = destination(client);
+        const int length = area.bottom - area.top - 6;
+        if (length < 8 || !scrollable()) return;
+        const int thumb = thumbLength(length), travel = std::max(1, length - thumb);
+        const double ratio = std::clamp(double(y - area.top - 3 - thumb / 2) / travel, 0.0, 1.0);
+        scrollTo(static_cast<size_t>(ratio * double(total - visible) + 0.5));
+    }
+    static void fill(HDC dc, const RECT& r, COLORREF color) noexcept {
+        SetDCBrushColor(dc, color);
+        FillRect(dc, &r, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+    }
+    void paintScroll(HDC dc, const RECT& area) const noexcept {
+        constexpr int width = 6, margin = 3;
+        const int length = area.bottom - area.top - 2 * margin;
+        if (length < 8 || !scrollable()) return;
+        const bool light = lightTheme();
+        const int thumb = thumbLength(length), travel = length - thumb;
+        const int top = area.top + margin + static_cast<int>(double(travel) * double(first) / double(total - visible));
+        const RECT track{area.right - margin - width, area.top + margin, area.right - margin, area.bottom - margin};
+        fill(dc, track, light ? RGB(0xd5, 0xdc, 0xe6) : RGB(0x2c, 0x38, 0x4a));
+        fill(dc, {track.left, top, track.right, top + thumb}, light ? RGB(0x8a, 0x97, 0xab) : RGB(0x7c, 0x8b, 0xa3));
+    }
+    // Draws the page and, when there is more to see, the scroll bar. Used by WM_PAINT and WM_PRINTCLIENT.
+    void draw(HDC dc, const RECT& r) const noexcept {
+        // Composite off screen so a scroll does not flicker.
+        wil::unique_hdc memory(CreateCompatibleDC(dc));
+        wil::unique_hbitmap canvas(memory ? CreateCompatibleBitmap(dc, r.right, r.bottom) : nullptr);
+        HGDIOBJ previous = canvas ? SelectObject(memory.get(), canvas.get()) : nullptr;
+        HDC target = canvas ? memory.get() : dc;
+        // Explorer's own pane is not white in the dark theme, so the bands around a square page must not be either.
+        fill(target, r, lightTheme() ? GetSysColor(COLOR_WINDOW) : RGB(0x20, 0x20, 0x20));
+        if (image) {
+            const auto area = destination(r);
+            if (wil::unique_hdc src{CreateCompatibleDC(dc)}) {
+                auto old = SelectObject(src.get(), image->handle.get());
+                if (!AlphaBlend(target, area.left, area.top, area.right - area.left, area.bottom - area.top, src.get(), 0, 0,
+                                static_cast<int>(image->width), static_cast<int>(image->height),
+                                {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA})) log("AlphaBlend failed");
+                SelectObject(src.get(), old);
+            } else log("CreateCompatibleDC failed");
+            paintScroll(target, area);
+        }
+        if (canvas) {
+            BitBlt(dc, 0, 0, r.right, r.bottom, memory.get(), 0, 0, SRCCOPY);
+            SelectObject(memory.get(), previous);
+        }
+    }
+    void paint(HWND hwnd) const noexcept {
+        PAINTSTRUCT ps{};
+        HDC dc = BeginPaint(hwnd, &ps);
+        RECT r{};
+        GetClientRect(hwnd, &r);
+        draw(dc, r);
+        EndPaint(hwnd, &ps);
+    }
+    static LRESULT CALLBACK event(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) noexcept try {
         auto self = reinterpret_cast<Preview*>(data);
-        if (msg == WM_NCDESTROY) {
+        switch (msg) {
+        case WM_NCDESTROY:
             RemoveWindowSubclass(hwnd, event, 1);
             self->child = nullptr;
-        }
-        if (msg == WM_PAINT && self->image) {
-            PAINTSTRUCT ps{};
-            HDC dc = BeginPaint(hwnd, &ps);
-            RECT r{};
-            GetClientRect(hwnd, &r);
-            FillRect(dc, &r, GetSysColorBrush(COLOR_WINDOW));
-            const auto& b = *self->image;
-            const auto width = static_cast<int>(b.width), height = static_cast<int>(b.height);
-            const double factor = std::min(double(r.right)/width, double(r.bottom)/height);
-            const int cx = static_cast<int>(width*factor), cy = static_cast<int>(height*factor);
-            if (HDC src = CreateCompatibleDC(dc)) {
-                auto old = SelectObject(src, b.handle.get());
-                if (!AlphaBlend(dc, (r.right-cx)/2, (r.bottom-cy)/2, cx, cy, src, 0, 0, width, height,
-                                {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA})) log("AlphaBlend failed");
-                SelectObject(src, old);
-                DeleteDC(src);
-            } else log("CreateCompatibleDC failed");
-            EndPaint(hwnd, &ps);
+            break;
+        case WM_ERASEBKGND:
+            if (self->image) return 1;
+            break;
+        case WM_PAINT:
+            if (self->image) {
+                self->paint(hwnd);
+                return 0;
+            }
+            break;
+        case WM_PRINTCLIENT:
+            if (self->image && w) {
+                RECT r{};
+                GetClientRect(hwnd, &r);
+                self->draw(reinterpret_cast<HDC>(w), r);
+                return 0;
+            }
+            break;
+        case WM_GETDLGCODE:
+            return DefSubclassProc(hwnd, msg, w, l) | DLGC_WANTARROWS;
+        case WM_NCHITTEST:
+            // The STATIC class is transparent to the mouse, so clicks, drags and the wheel would go to the host window.
+            return HTCLIENT;
+        case WM_KEYDOWN:
+            if (self->key(w)) return 0;
+            break;
+        case WM_MOUSEWHEEL:
+            if (!self->scrollable()) break;
+            {
+                UINT lines = 3;
+                SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+                self->wheel += GET_WHEEL_DELTA_WPARAM(w);
+                const int notches = self->wheel / WHEEL_DELTA;
+                if (notches) {
+                    self->wheel -= notches * WHEEL_DELTA;
+                    const long long rows = lines == WHEEL_PAGESCROLL ? std::max<long long>(1, static_cast<long long>(self->visible) - 1)
+                                                                      : std::max<long long>(1, lines);
+                    self->scrollBy(-notches * rows);
+                }
+            }
             return 0;
+        case WM_LBUTTONDOWN:
+            ::SetFocus(hwnd);
+            if (self->scrollable()) {
+                RECT client{};
+                GetClientRect(hwnd, &client);
+                const auto area = self->destination(client);
+                const int x = GET_X_LPARAM(l), y = GET_Y_LPARAM(l);
+                if (x >= area.right - gutter && x < area.right && y >= area.top && y < area.bottom) {
+                    self->dragging = true;
+                    SetCapture(hwnd);
+                    self->drag(y);
+                }
+            }
+            return 0;
+        case WM_MOUSEMOVE:
+            if (self->dragging) self->drag(GET_Y_LPARAM(l));
+            break;
+        case WM_LBUTTONUP:
+            if (self->dragging) ReleaseCapture();
+            self->dragging = false;
+            return 0;
+        case WM_CAPTURECHANGED:
+            self->dragging = false;
+            break;
+        case WM_TIMER:
+            if (w == resizeTimer) {
+                KillTimer(hwnd, resizeTimer);
+                if (self->doc && self->image) {
+                    if (SUCCEEDED(self->render(self->first))) InvalidateRect(hwnd, nullptr, FALSE);
+                }
+                return 0;
+            }
+            break;
         }
+        return DefSubclassProc(hwnd, msg, w, l);
+    } catch (...) {
+        log("Preview window procedure failed");
         return DefSubclassProc(hwnd, msg, w, l);
     }
     HRESULT STDMETHODCALLTYPE SetWindow(HWND hwnd, const RECT* bounds) noexcept override try {
-        if (!IsWindow(hwnd) || !bounds) return E_INVALIDARG;
+        if (!IsWindow(hwnd) || !bounds) {
+            // Explorer keeps the host window it made for a folder window, so that window dies with prevhost.exe.
+            logf("SetWindow: invalid host window {}", static_cast<void*>(hwnd));
+            return E_INVALIDARG;
+        }
+        logf("SetWindow {} {}x{}", static_cast<void*>(hwnd), bounds->right - bounds->left, bounds->bottom - bounds->top);
         if (child && hwnd != parent) {
             SetLastError(0);
             if (!SetParent(child, hwnd) && GetLastError()) RETURN_LAST_ERROR();
@@ -172,19 +362,28 @@ struct Preview final : Provider<IPreviewHandler, IOleWindow, IObjectWithSite> {
             int64_t(bounds->right) - bounds->left > INT_MAX || int64_t(bounds->bottom) - bounds->top > INT_MAX)
             return E_INVALIDARG;
         rect = *bounds;
-        if (child) RETURN_IF_WIN32_BOOL_FALSE(MoveWindow(child, rect.left, rect.top,
-            rect.right-rect.left, rect.bottom-rect.top, TRUE));
+        if (child) {
+            RETURN_IF_WIN32_BOOL_FALSE(MoveWindow(child, rect.left, rect.top,
+                rect.right-rect.left, rect.bottom-rect.top, TRUE));
+            // While the pane is being dragged the old page is just scaled; it is redrawn once the size settles.
+            const auto now = wanted();
+            if (image && (now > side + side / 8 || now + side / 8 < side)) SetTimer(child, resizeTimer, 150, nullptr);
+        }
         return S_OK;
     } CATCH_RETURN()
     HRESULT STDMETHODCALLTYPE DoPreview() noexcept override try {
-        if (!parent || child) return E_UNEXPECTED;
-        RETURN_IF_FAILED(ensureDocument());
-        const auto side = static_cast<UINT>(std::clamp(std::max(rect.right-rect.left, rect.bottom-rect.top), 512L, 2048L));
-        auto result = doc->handler->render_preview(*doc, side);
-        if (!result) { log(result.error().message.c_str()); return result.error().hr; }
-        image.emplace(std::move(*result));
+        if (!parent || child) {
+            logf("DoPreview: unexpected call (parent {}, window {})", static_cast<void*>(parent), static_cast<void*>(child));
+            return E_UNEXPECTED;
+        }
+        const auto started = GetTickCount64();
+        if (const auto hr = render(0); FAILED(hr)) {
+            logf("DoPreview: rendering failed ({:#010x})", static_cast<unsigned>(hr));
+            return hr;
+        }
         child = CreateWindowExW(0, L"STATIC", nullptr, WS_CHILD | WS_CLIPSIBLINGS, rect.left, rect.top,
             rect.right-rect.left, rect.bottom-rect.top, parent, nullptr, nullptr, nullptr);
+        if (!child) logf("DoPreview: CreateWindowEx failed ({})", GetLastError());
         RETURN_LAST_ERROR_IF(!child);
         if (!SetWindowSubclass(child, event, 1, reinterpret_cast<DWORD_PTR>(this))) {
             DestroyWindow(child);
@@ -192,17 +391,26 @@ struct Preview final : Provider<IPreviewHandler, IOleWindow, IObjectWithSite> {
             return E_FAIL;
         }
         ShowWindow(child, SW_SHOWNOACTIVATE);
+        logf("DoPreview: shown in {} ms", GetTickCount64() - started);
         return S_OK;
     } CATCH_RETURN()
     HRESULT STDMETHODCALLTYPE Unload() noexcept override try {
+        logf("Unload");
+        HRESULT result = S_OK;
         if (child) {
+            KillTimer(child, resizeTimer);
             RemoveWindowSubclass(child, event, 1);
-            RETURN_IF_WIN32_BOOL_FALSE(DestroyWindow(child));
+            // The host may already have destroyed the pane, and this window with it. The handler state is released either way.
+            if (IsWindow(child) && !DestroyWindow(child)) result = HRESULT_FROM_WIN32(GetLastError());
             child = nullptr;
         }
         image.reset();
+        first = visible = total = 0;
+        side = 0;
+        wheel = 0;
+        dragging = false;
         reset();
-        return S_OK;
+        return result;
     } CATCH_RETURN()
     HRESULT STDMETHODCALLTYPE SetFocus() noexcept override {
         if (!child) return E_UNEXPECTED;
@@ -216,6 +424,8 @@ struct Preview final : Provider<IPreviewHandler, IOleWindow, IObjectWithSite> {
     }
     HRESULT STDMETHODCALLTYPE TranslateAccelerator(MSG* msg) noexcept override try {
         if (!msg) return E_POINTER;
+        // Scrolling keys are ours while the preview has the focus; everything else (Tab, Alt, ...) goes to the host.
+        if (msg->message == WM_KEYDOWN && child && GetFocus() == child && key(msg->wParam)) return S_OK;
         auto frame = site ? site.try_query<IPreviewHandlerFrame>() : nullptr;
         return frame ? frame->TranslateAccelerator(msg) : S_FALSE;
     } CATCH_RETURN()

@@ -1,13 +1,7 @@
-#include "graphics.h"
-#include <miniz.h>
-#include <chrono>
-#include <iostream>
-#include <stdexcept>
+#include "harness.h"
 
 using namespace eve;
 namespace {
-#define CHECK(condition) do { if (!(condition)) throw std::runtime_error( \
-    std::format("line {}: {}", __LINE__, #condition)); } while (false)
 Bytes bytes(std::string_view s) { return std::as_bytes(std::span(s)); }
 template<class T> T take(Result<T> result) {
     if (!result) throw std::runtime_error(result.error().message);
@@ -81,6 +75,35 @@ Buffer packModel() {
     auto start = static_cast<std::byte*>(p);
     return {start, start + n};
 }
+Buffer packZip(std::initializer_list<std::pair<const char*, std::string_view>> entries) {
+    mz_zip_archive zip{};
+    CHECK(mz_zip_writer_init_heap(&zip, 0, 0));
+    auto close = wil::scope_exit([&] { mz_zip_writer_end(&zip); });
+    for (const auto& [name, data] : entries)
+        CHECK(mz_zip_writer_add_mem(&zip, name, data.data(), data.size(), data.empty() ? 0 : 6));
+    void* p{};
+    size_t n{};
+    CHECK(mz_zip_writer_finalize_heap_archive(&zip, &p, &n));
+    auto freeZip = wil::scope_exit([&] { mz_free(p); });
+    auto start = static_cast<std::byte*>(p);
+    return {start, start + n};
+}
+// Colour class of `token` (first occurrence) in the last of `lines`, which are lexed in order with the grammar of `ext`.
+syntax::Kind kindOf(std::string_view ext, std::initializer_list<std::wstring_view> lines, std::wstring_view token) {
+    syntax::Lexer lexer(syntax::grammarFor(ext));
+    std::vector<syntax::Span> spans;
+    std::wstring_view last;
+    for (const auto line : lines) {
+        spans.clear();
+        lexer.line(line, spans);
+        last = line;
+    }
+    const auto at = last.find(token);
+    CHECK(at != std::wstring_view::npos);
+    for (const auto& span : spans)
+        if (span.start <= at && at < span.start + span.length) return span.kind;
+    return syntax::Kind::plain;
+}
 Buffer gzip(std::string_view s) {
     Buffer b(10);
     memcpy(b.data(), "\x1f\x8b\x08", 3);
@@ -94,11 +117,15 @@ Buffer gzip(std::string_view s) {
     put(b, n + 14, static_cast<UINT>(s.size()));
     return b;
 }
-void run() {
+EVE_TEST(core_legacy) {
     HandlerRegistry registry;
     auto stream = take(IByteStream::fromMemory(bytes("{\"test\":true}")));
-    for (auto ext : {".zip",".rar",".7z",".tar",".gz",".bz2",".gif",".png",".jpg",".pdf",".txt",".JpG",".TTF"})
+    // Windows-native formats stay blocked; archives are supported now, so their extensions only reject wrong content.
+    for (auto ext : {".gif",".png",".jpg",".pdf",".txt",".JpG",".TTF"}) CHECK(!registry.open(ext, stream));
+    for (auto ext : {".zip",".rar",".7z",".tar",".gz",".bz2"}) {
+        CHECK(registry.lookup(ext) && HandlerRegistry::previewOnly(ext) && !HandlerRegistry::blocked(ext));
         CHECK(!registry.open(ext, stream));
+    }
     for (auto ext : HandlerRegistry::kWindowsNativeBlocklist) CHECK(!registry.lookup(ext));
     for (auto h : HandlerRegistry::handlers()) for (auto ext : h->extensions()) CHECK(registry.lookup(ext) == h);
     CHECK(!stream->read(1, maxInput + 1));
@@ -153,7 +180,86 @@ void run() {
     CHECK(check(".ply", bytes("ply\nformat ascii 1.0\nelement vertex 3\nelement face 1\nend_header\n"
         "0 0 0\n1 0 0\n0 1 0\n3 0 1 2")).triangles == 1);
     CHECK(check(".3mf", packModel()).triangles == 1);
+    const std::string blob(1536, 'a');
+    auto zip = packZip({{"docs/readme.txt", "hello"}, {"src/core/a.cpp", "int a;\n"},
+                        {"src/b.h", "#pragma once\n"}, {"src/data.bin", blob}, {"empty/", ""}});
+    auto listing = check(".jar", zip);
+    CHECK(listing.files == 4 && listing.folders == 4 && listing.bytes == 5 + 7 + 13 + 1536);
+    auto jar = open(".jar", zip);
+    jar.language = take(Language::parse("en"));
+    CHECK(take(jar.handler->read_properties(jar)).comment == L"4 files | 4 folders | 1.5 KiB");
+    jar.language = Language{MAKELANGID(LANG_FRENCH, SUBLANG_FRENCH_CANADIAN)};
+    CHECK(take(jar.handler->read_properties(jar)).comment == L"4 fichiers | 4 dossiers | 1,5 Kio");
+    CHECK(check(".apk", packZip({{"AndroidManifest.xml", "<m/>"}})).files == 1);
+    CHECK(check(".vsix", packZip({{"empty/", ""}})).folders == 1);
+    // Backslashes split folders; invalid UTF-8 falls back to CP437; controls are neutralised.
+    auto odd = check(".whl", packZip({{"win\\dir\\f.txt", "x"}, {"\x01\x02.txt", "y"}, {"caf\xe9.txt", "z"}}));
+    CHECK(odd.files == 3 && odd.folders == 2);
+    CHECK(check(".nupkg", packZip({})).files == 0);
+    auto halfZip = open(".jar", Bytes(zip).first(zip.size() / 2));
+    CHECK(!halfZip.handler->read_properties(halfZip));
+    CHECK(!halfZip.handler->render_preview(halfZip, 96));
+    auto forged = zip;
+    put(forged, forged.size() - 22 + 12, 0x7fffffff);
+    auto huge = open(".jar", forged);
+    CHECK(!huge.handler->read_properties(huge));
+    Buffer junk(200, std::byte{0x41});
+    memcpy(junk.data(), "PK\x03\x04", 4);
+    auto garbage = open(".xpi", junk);
+    CHECK(!garbage.handler->render_thumbnail(garbage, 96));
+    // .zip is no longer native-blocked: a real archive opens and a non-archive is refused on content.
+    CHECK(registry.open(".zip", take(IByteStream::fromMemory(zip))));
+    CHECK(!registry.open(".zip", take(IByteStream::fromMemory(bytes("not a zip")))));
+    CHECK(!registry.open(".jar", take(IByteStream::fromMemory(bytes("not a zip")))));
     CHECK(check(".json", bytes("{\"key\": 42}\n")).lines == 1);
+    CHECK(check(".webmanifest", bytes(R"({"name":"App","icons":[{"src":"a.png","sizes":"192x192"}]})")).lines == 1);
+    using syntax::Kind;
+    CHECK(syntax::highlighted(".webmanifest") && syntax::highlighted(".py") && !syntax::highlighted(".ff"));
+    constexpr auto manifest = LR"({"name": "Demo", "size": 42, "standalone": true})"sv;
+    CHECK(kindOf(".webmanifest", {manifest}, L"\"name\"") == Kind::property);
+    CHECK(kindOf(".webmanifest", {manifest}, L"\"Demo\"") == Kind::string);
+    CHECK(kindOf(".webmanifest", {manifest}, L"42") == Kind::number);
+    CHECK(kindOf(".webmanifest", {manifest}, L"true") == Kind::keyword);
+    CHECK(kindOf(".py", {L"def load(path):  # read"}, L"def") == Kind::keyword);
+    CHECK(kindOf(".py", {L"def load(path):  # read"}, L"# read") == Kind::comment);
+    CHECK(kindOf(".py", {L"text = \"\"\"doc", L"still a string"}, L"still") == Kind::string);
+    CHECK(kindOf(".c", {L"/* start", L"still a comment */ int a;"}, L"still") == Kind::comment);
+    CHECK(kindOf(".c", {L"/* start", L"still a comment */ int a;"}, L"int") != Kind::comment);
+    CHECK(kindOf(".md", {L"# Title"}, L"Title") == Kind::heading);
+    CHECK(kindOf(".md", {L"```python", L"def f(): pass"}, L"def") == Kind::keyword);
+    CHECK(kindOf(".md", {L"```python", L"def f(): pass", L"```", L"def plain"}, L"def") == Kind::plain);
+    CHECK(kindOf(".diff", {L"+added line"}, L"added") == Kind::added);
+    CHECK(kindOf(".diff", {L"-removed line"}, L"removed") == Kind::removed);
+    CHECK(kindOf(".css", {L"a { color: red; }"}, L"color") == Kind::property);
+    CHECK(kindOf(".unknown", {L"def keyword"}, L"def") == Kind::plain);
+    CHECK(check(".pnm", bytes("P6\n2 1\n255\n\xff\0\0\0\xff\0"sv)).width == 2);
+    CHECK(check(".ff", bytes("farbfeld\0\0\0\2\0\0\0\1\xff\xff\0\0\0\0\xff\xff\0\0\xff\xff\0\0\xff\xff"sv)).width == 2);
+    const auto ico = icoFile(L"TEST", 0x3366cc);
+    CHECK(ico.size() > 22 && ico[2] == std::byte{1} && ico[4] == std::byte{7});
+    CHECK(check(".ico", ico).width == 256);
+    auto iconDoc = open(".ico", ico);
+    iconDoc.language = take(Language::parse("en"));
+    CHECK(take(iconDoc.handler->read_properties(iconDoc)).comment ==
+        L"7 images: 256 x 256, 128 x 128, 64 x 64, 48 x 48, 32 x 32, 24 x 24, 16 x 16");
+    auto cutIcon = open(".ico", Bytes(ico).first(100));
+    CHECK(!cutIcon.handler->render_thumbnail(cutIcon, 64));
+    // Only .ico left the native blocklist; its neighbours stay rejected.
+    CHECK(registry.lookup(".ico") && !registry.lookup(".png") && !registry.lookup(".gif"));
+    const auto pageIcon = typeIcon(L"SVG", 0xf0821e, 64);
+    CHECK(pageIcon.width == 64 && pageIcon.bits[3] == 0 && pageIcon.bits[4 * (32 * 64 + 32) + 3] == 255);
+    constexpr auto red = R"(<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">
+        <rect width="64" height="64" fill="#ff0000"/></svg>)"sv;
+    auto vector = open(".svg", bytes(red));
+    const auto stamped = take(vector.handler->render_thumbnail(vector, 96));
+    const auto isRed = [&](const Bitmap& b, UINT x, UINT y) {
+        const auto* p = b.bits + 4 * (size_t(y) * b.width + x);
+        return p[2] == 255 && p[1] == 0 && p[0] == 0;
+    };
+    CHECK(isRed(stamped, 5, 5) && !isRed(stamped, 84, 84));
+    const auto tiny = take(vector.handler->render_thumbnail(vector, 32));
+    CHECK(isRed(tiny, 26, 26));
+    auto heic = registry.open(".heic", take(IByteStream::fromMemory(bytes("not an image"))));
+    CHECK(!heic || !heic->handler->render_thumbnail(*heic, 32));
     CHECK(check(".csv", bytes("a,b\n\"c,d\",e\n")).columns == 2);
     auto csv = open(".csv", bytes("\"a,b,c,d\";b;c\n1;2;3\n"));
     csv.language = Language{MAKELANGID(LANG_FRENCH, SUBLANG_FRENCH_CANADIAN)};
@@ -183,13 +289,4 @@ void run() {
     std::cout << "EXIF WIC 32x16 warm median: " << times[10] << " ms; target < 3 ms\n";
     CHECK(times[10] < 3.0);
 }
-}
-int main() try {
-    auto com = wil::CoInitializeEx(COINIT_MULTITHREADED);
-    run();
-    std::cout << "OK\n";
-    return 0;
-} catch (const std::exception& e) {
-    std::cerr << e.what() << '\n';
-    return 1;
 }

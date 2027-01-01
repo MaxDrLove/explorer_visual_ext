@@ -1,4 +1,6 @@
 #include "core.h"
+#include "groups.h"
+#include <shlobj.h>
 #include <shlwapi.h>
 #include <nlohmann/json.hpp>
 
@@ -45,8 +47,10 @@ Result<std::shared_ptr<IByteStream>> IByteStream::fromCom(IStream* stream) {
     STATSTG stat{};
     const auto hr = stream->Stat(&stat, STATFLAG_NONAME);
     if (FAILED(hr)) return fail("Cannot determine stream length", hr);
-    if (!stat.cbSize.QuadPart || stat.cbSize.QuadPart > 512 * MiB)
-        return fail("Empty stream or stream exceeds 512 MiB", E_INVALIDARG);
+    // Reads are bounded per call, and whole-file handlers enforce their own size limit in HandlerRegistry::open,
+    // so only an empty or absurd length is refused here (archives and disk images are routinely gigabytes).
+    if (!stat.cbSize.QuadPart || stat.cbSize.QuadPart > (1ull << 40))
+        return fail("Empty stream or stream too large", E_INVALIDARG);
     return std::make_shared<ComBytes>(stream, stat.cbSize.QuadPart);
 }
 Result<std::shared_ptr<IByteStream>> IByteStream::fromFile(const wchar_t* path) {
@@ -71,16 +75,33 @@ std::wstring appDirectory() {
     THROW_HR_IF(E_INVALIDARG, n >= ARRAYSIZE(path));
     return std::wstring(path, n) + L"\\ExplorerVisualExt";
 }
+namespace {
+// Opens the log for appending in `directory`, creating it first. An unwritable place is not an error here.
+wil::unique_hfile openLog(std::wstring_view directory) noexcept try {
+    const std::wstring dir(directory);
+    if (!CreateDirectoryW(dir.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) return {};
+    return wil::unique_hfile(CreateFileW((dir + L"\\shell.log").c_str(), FILE_APPEND_DATA,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+} catch (...) {
+    return {};
+}
+}
 void log(const char* message) noexcept try {
     wchar_t enabled[2]{};
     if (GetEnvironmentVariableW(L"EXPLORER_VISUAL_DEBUG", enabled, 2) != 1 || enabled[0] != L'1') return;
-    const auto dir = appDirectory();
-    if (!CreateDirectoryW(dir.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)
-        THROW_LAST_ERROR();
-    wil::unique_hfile file(CreateFileW((dir + L"\\shell.log").c_str(), FILE_APPEND_DATA,
-        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+    wil::unique_hfile file;
+    try { file = openLog(appDirectory()); } catch (...) {}
+    if (!file) {
+        // The preview host (prevhost.exe) runs at low integrity and cannot write under %LOCALAPPDATA%; it can use LocalLow.
+        wil::unique_cotaskmem_string low;
+        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppDataLow, KF_FLAG_DEFAULT, nullptr, low.put())))
+            file = openLog(std::wstring(low.get()) + L"\\ExplorerVisualExt");
+    }
     THROW_LAST_ERROR_IF(!file);
-    auto line = std::format("[{}] {}\r\n", GetCurrentProcessId(), message);
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    auto line = std::format("[{:02}:{:02}:{:02}.{:03} {}:{}] {}\r\n", now.wHour, now.wMinute, now.wSecond,
+                            now.wMilliseconds, GetCurrentProcessId(), GetCurrentThreadId(), message);
     DWORD written{};
     THROW_IF_WIN32_BOOL_FALSE(WriteFile(file.get(), line.data(), static_cast<DWORD>(line.size()), &written, nullptr));
 } CATCH_LOG()
@@ -128,22 +149,50 @@ std::string HandlerRegistry::extensionOf(std::wstring_view path) {
 bool HandlerRegistry::blocked(std::string_view ext) {
     return std::ranges::contains(kWindowsNativeBlocklist, lower(ext));
 }
-std::span<const IFormatHandler* const> HandlerRegistry::handlers() {
-    static const IFormatHandler* const all[]{&vectorSvg(), &rasterExt(), &rawExif(), &model3D(), &codeText()};
-    return all;
+bool HandlerRegistry::previewOnly(std::string_view ext) {
+    return std::ranges::contains(kPreviewOnly, lower(ext));
 }
-std::vector<std::string_view> HandlerRegistry::reserved() {
-    return {
+bool HandlerRegistry::overrides(std::string_view ext) {
+    return std::ranges::contains(kThumbnailOverrides, lower(ext));
+}
+std::span<const IFormatHandler* const> HandlerRegistry::handlers() {
+    static const IFormatHandler* const all[]{
+        &vectorSvg(), &rasterExt(), &rawExif(), &model3D(), &codeText(), &archiveList(), &iconFile(),
+        &structuredDoc(), &packedArchive(), &compressedStream(), &zipImage(), &binaryThumb(), &paletteFile(),
+        &fontFile(), &dataFile(),
 #if ENABLE_EXTRA_CODECS
-        ".exr",".dds",".pcx",".xcf",".kra",".jxl",
+        &systemCodec(), &rasterExtra(), &postScript(), &paintApp(),
 #endif
 #if ENABLE_EXTRA_3D
-        ".glb",".gltf",".gcode",
+        &model3DExtra(), &sceneGraph(), &cadToolpath(),
 #endif
 #if ENABLE_EBOOK
-        ".epub",".fb2",".cbz",".cbr",".mobi",".prc",".azw",".azw3",".djvu",".odt",".ods",
+        &bookDocument(), &comicBook(),
 #endif
     };
+    return all;
+}
+// Extensions of option groups that were compiled out: known, but nothing is registered for them.
+std::vector<std::string_view> HandlerRegistry::reserved() {
+    using List = std::span<const std::string_view>;
+    std::vector<std::string_view> names;
+    [[maybe_unused]] const auto add = [&](List list) {
+        names.insert(names.end(), list.begin(), list.end());
+    };
+#if !ENABLE_EXTRA_CODECS
+    for (const List list : {List(groups::rasterExtra), List(groups::rawExtra), List(groups::systemCodec),
+                            List(groups::postScript), List(groups::paintApp), List(groups::clipStudio)}) add(list);
+#endif
+#if !ENABLE_EXTRA_3D
+    add(groups::model3DExtra);
+    add(groups::sceneGraph);
+    add(groups::cadToolpath);
+#endif
+#if !ENABLE_EBOOK
+    add(groups::bookDocument);
+    add(groups::comicBook);
+#endif
+    return names;
 }
 const IFormatHandler* HandlerRegistry::lookup(std::string_view extension) const {
     const auto ext = lower(extension);
@@ -156,9 +205,8 @@ Result<Document> HandlerRegistry::open(std::string extension, std::shared_ptr<IB
     auto h = lookup(ext);
     if (!h || !stream) return fail("Unsupported, native or disabled extension", WINCODEC_ERR_UNKNOWNIMAGEFORMAT);
     const auto n = stream->size();
-    const size_t limit = h == &codeText() ? 2 * MiB : h == &vectorSvg() ? 4 * MiB : maxInput;
-    if (h != &rawExif() && n > limit) return fail("Format size limit exceeded", E_INVALIDARG);
-    auto bytes = stream->read(0, h == &rawExif() ? (std::min<uint64_t>)(n, 65536) : n);
+    if (!h->range_read() && n > h->max_size()) return fail("Format size limit exceeded", E_INVALIDARG);
+    auto bytes = stream->read(0, h->range_read() ? (std::min<uint64_t>)(n, 65536) : n);
     if (!bytes) return std::unexpected(bytes.error());
     if (!h->probe(ext, *bytes)) return fail("Content does not match extension", WINCODEC_ERR_UNKNOWNIMAGEFORMAT);
     return Document{std::move(ext), std::move(stream), std::move(*bytes), h, language};

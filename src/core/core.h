@@ -60,13 +60,21 @@ struct IByteStream {
 struct Properties {
     std::wstring comment;
     UINT width{}, height{}, channels{};
-    size_t vertices{}, triangles{}, lines{}, columns{};
+    size_t vertices{}, triangles{}, lines{}, columns{}, files{}, folders{};
+    uint64_t bytes{};
     std::wstring encoding{};
+    // Extra label/value pairs shown by `eve-cli info` (title, author, layers, ...).
+    std::vector<std::pair<std::wstring, std::wstring>> details{};
 };
 struct Bitmap {
     wil::unique_hbitmap handle;
     UINT width, height;
     BYTE* bits;
+};
+// One screenful of a scrollable preview. `total == 0` means the content fits or cannot scroll.
+struct PreviewPage {
+    Bitmap bitmap;
+    size_t first{}, visible{}, total{};
 };
 struct IFormatHandler;
 struct Language {
@@ -75,6 +83,8 @@ struct Language {
     [[nodiscard]] std::wstring locale() const;
     [[nodiscard]] std::wstring_view text(std::wstring_view english) const noexcept;
     [[nodiscard]] static Result<Language> parse(std::string_view name);
+    // English -> French pairs, exposed so tests can reject duplicate or empty entries.
+    [[nodiscard]] static std::span<const std::pair<std::wstring_view, std::wstring_view>> translations() noexcept;
 };
 struct Document {
     std::string extension;
@@ -82,15 +92,27 @@ struct Document {
     Buffer data;
     const IFormatHandler* handler;
     Language language;
+    // Lets a handler keep a parsed structure between the renders of one document (scrolling re-renders).
+    mutable std::shared_ptr<void> cache;
 };
 struct IFormatHandler {
     virtual ~IFormatHandler() = default;
     [[nodiscard]] virtual std::string_view name() const noexcept = 0;
     [[nodiscard]] virtual std::span<const std::string_view> extensions() const noexcept = 0;
     [[nodiscard]] virtual bool probe(std::string_view ext, Bytes prefix) const = 0;
+    // Range readers inspect a bounded prefix and pull the rest on demand from Document::stream.
+    [[nodiscard]] virtual bool range_read() const noexcept { return false; }
+    // Whole-file readers refuse larger inputs; range readers are bounded by their own reads instead.
+    [[nodiscard]] virtual uint64_t max_size() const noexcept { return maxInput; }
     [[nodiscard]] virtual Result<Bitmap> render_thumbnail(const Document&, UINT side) const = 0;
     [[nodiscard]] virtual Result<Bitmap> render_preview(const Document& doc, UINT side) const {
         return render_thumbnail(doc, side);
+    }
+    // Scrollable previews override this (`first` is a row index) and return the visible/total row counts.
+    [[nodiscard]] virtual Result<PreviewPage> render_preview_page(const Document& doc, UINT side, size_t) const {
+        auto bitmap = render_preview(doc, side);
+        if (!bitmap) return std::unexpected(bitmap.error());
+        return PreviewPage{std::move(*bitmap)};
     }
     [[nodiscard]] virtual Result<Properties> read_properties(const Document&) const = 0;
 };
@@ -99,17 +121,48 @@ const IFormatHandler& rasterExt();
 const IFormatHandler& rawExif();
 const IFormatHandler& model3D();
 const IFormatHandler& codeText();
+const IFormatHandler& archiveList();
+const IFormatHandler& iconFile();
+const IFormatHandler& structuredDoc();
+const IFormatHandler& packedArchive();
+const IFormatHandler& compressedStream();
+const IFormatHandler& zipImage();
+const IFormatHandler& binaryThumb();
+const IFormatHandler& paletteFile();
+const IFormatHandler& fontFile();
+const IFormatHandler& dataFile();
+// Optional groups: declared always, defined (and registered) only when their CMake option is ON.
+const IFormatHandler& systemCodec();    // ENABLE_EXTRA_CODECS
+const IFormatHandler& rasterExtra();    // ENABLE_EXTRA_CODECS
+const IFormatHandler& postScript();     // ENABLE_EXTRA_CODECS
+const IFormatHandler& paintApp();       // ENABLE_EXTRA_CODECS
+const IFormatHandler& model3DExtra();   // ENABLE_EXTRA_3D
+const IFormatHandler& sceneGraph();     // ENABLE_EXTRA_3D
+const IFormatHandler& cadToolpath();    // ENABLE_EXTRA_3D
+const IFormatHandler& bookDocument();   // ENABLE_EBOOK
+const IFormatHandler& comicBook();      // ENABLE_EBOOK
 
 class HandlerRegistry {
     std::vector<std::string> disabled_;
 public:
     Language language;
+    // Windows 11 already thumbnails, previews and icons these formats. Archives left the list because Explorer shows
+    // no contents for them; those extensions are registered for the preview pane only (see kPreviewOnly).
     static constexpr std::string_view kWindowsNativeBlocklist[]{
-        ".zip",".rar",".7z",".tar",".gz",".tgz",".bz2",".tbz2",".xz",".txz",".zst",".tzst",
-        ".cab",".iso",".lzh",".lha",".jpg",".jpeg",".png",".bmp",".dib",".gif",".tif",".tiff",
-        ".ico",".webp",".jxr",".wdp",".hdp",".txt",".rtf",".pdf",".xps",".oxps",".html",
+        ".jpg",".jpeg",".png",".bmp",".dib",".gif",".tif",".tiff",
+        ".webp",".jxr",".wdp",".hdp",".txt",".rtf",".pdf",".xps",".oxps",".html",
         ".htm",".mht",".mhtml",".xml",".ini",".log",".ttf",".otf",".ttc",".fon"
     };
+    // Native archives: the preview pane lists their folders and files; thumbnails and icons stay Windows'.
+    static constexpr std::string_view kPreviewOnly[]{
+        ".zip",".rar",".7z",".tar",".gz",".tgz",".bz2",".tbz2",".xz",".txz",".zst",".tzst",
+        ".cab",".iso",".lzh",".lha"
+    };
+    [[nodiscard]] static bool previewOnly(std::string_view extension);
+    // Extensions whose thumbnail is deliberately taken over from an existing system or third-party
+    // provider so every thumbnail carries the same file-type badge as a PDF. Nothing else may override.
+    static constexpr std::string_view kThumbnailOverrides[]{".svg",".svgz",".ico",".cur"};
+    [[nodiscard]] static bool overrides(std::string_view extension);
     [[nodiscard]] static Result<HandlerRegistry> configured();
     [[nodiscard]] static std::string extensionOf(std::wstring_view path);
     [[nodiscard]] static bool blocked(std::string_view extension);
