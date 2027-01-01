@@ -5,6 +5,7 @@
 namespace eve::sheet {
 namespace {
 constexpr size_t none = static_cast<size_t>(-1);
+constexpr size_t maxCodeChars = 512;   // Excel itself stops at 255; longer codes are hostile and shown as General
 
 enum class T : uint8_t {
     literal, digit, point, group, percent, exponent, slash, text, general,
@@ -42,6 +43,15 @@ bool sameText(std::wstring_view a, std::wstring_view lowerCase) noexcept {
 
 void bracket(Section& sec, std::wstring_view body) {
     if (body.empty()) return;
+    // Softened like the rest of the grid so that the eight colours stay readable on a light page.
+    static constexpr std::pair<std::wstring_view, uint32_t> colors[]{
+        {L"red", 0xcf222e}, {L"blue", 0x0969da}, {L"green", 0x1a7f37}, {L"magenta", 0xbf3989},
+        {L"cyan", 0x0e8a9a}, {L"yellow", 0x9a6700}, {L"black", 0x000000}, {L"white", 0xffffff}};
+    for (const auto& [name, rgb] : colors) {
+        if (!sameText(body, name)) continue;
+        sec.color = rgb;
+        return;
+    }
     if (body[0] == L'$') {   // [$€-407]: the currency symbol, then a locale id
         const auto dash = body.find(L'-');
         const auto symbol = body.substr(1, dash == std::wstring_view::npos ? dash : dash - 1);
@@ -49,10 +59,6 @@ void bracket(Section& sec, std::wstring_view body) {
             if (!sec.tokens.empty() && sec.tokens.back().type == T::literal) sec.tokens.back().text += symbol;
             else sec.tokens.push_back({T::literal, std::wstring(symbol)});
         }
-        return;
-    }
-    if (sameText(body, L"red")) {
-        sec.color = 0xcf222e;
         return;
     }
     if (body[0] == L'<' || body[0] == L'>' || body[0] == L'=') {
@@ -91,6 +97,22 @@ void finish(Section& sec) {
         const auto timeLike = [](const Token& k, T field, wchar_t elapsed) {
             return k.type == field || (k.type == T::elapsed && k.text[0] == elapsed);
         };
+        for (size_t i = 1; i + 1 < t.size(); ++i) {   // ss.000
+            if (t[i].type != T::point || !timeLike(t[i - 1], T::second, L's') || t[i + 1].type != T::digit ||
+                t[i + 1].text != L"0")
+                continue;
+            size_t end = i + 1;
+            while (end < t.size() && t[end].type == T::digit && t[end].text == L"0") ++end;
+            Token sub{T::subsecond};
+            sub.count = static_cast<int>(end - i - 1);
+            t.erase(t.begin() + static_cast<std::ptrdiff_t>(i) + 1, t.begin() + static_cast<std::ptrdiff_t>(end));
+            t[i] = std::move(sub);
+        }
+        for (auto& k : t) {   // d/m/yyyy, d.m.yyyy, mmm d, yyyy: the separators are plain text in a date
+            if (k.type == T::slash) k = {T::literal, L"/"};
+            else if (k.type == T::group) k = {T::literal, L","};
+            else if (k.type == T::point) k = {T::literal, L"."};
+        }
         for (size_t i = 0; i < t.size(); ++i) {
             if (t[i].type != T::month || t[i].count > 2) continue;
             bool minute = false;
@@ -105,17 +127,6 @@ void finish(Section& sec) {
                 break;
             }
             if (minute) t[i].type = T::minute;
-        }
-        for (size_t i = 1; i + 1 < t.size(); ++i) {   // ss.000
-            if (t[i].type != T::point || !timeLike(t[i - 1], T::second, L's') || t[i + 1].type != T::digit ||
-                t[i + 1].text != L"0")
-                continue;
-            size_t end = i + 1;
-            while (end < t.size() && t[end].type == T::digit && t[end].text == L"0") ++end;
-            Token sub{T::subsecond};
-            sub.count = static_cast<int>(end - i - 1);
-            t.erase(t.begin() + static_cast<std::ptrdiff_t>(i) + 1, t.begin() + static_cast<std::ptrdiff_t>(end));
-            t[i] = std::move(sub);
         }
         return;
     }
@@ -351,12 +362,12 @@ std::wstring digitsText(const std::vector<Token>& t, size_t begin, size_t end, c
                     for (size_t j = first; j < i && !more; ++j) more = t[j].type == T::digit && t[j].text == L"0";
                     if (grouping && emitted % 3 == 0 && more) reversed += locale.group;
                 };
-                if (i == first) {
-                    while (remaining > 0) emit(static_cast<wchar_t>(whole[--remaining]));
-                    if (emitted == 0 && k.text == L"0") emit(L'0');
-                    else if (emitted == 0 && k.text == L"?") reversed += L' ';
-                } else if (remaining > 0) {
-                    emit(static_cast<wchar_t>(whole[--remaining]));
+                if (remaining > 0) {
+                    if (i == first) {
+                        while (remaining > 0) emit(static_cast<wchar_t>(whole[--remaining]));
+                    } else {
+                        emit(static_cast<wchar_t>(whole[--remaining]));
+                    }
                 } else if (k.text == L"0") {
                     emit(L'0');
                 } else if (k.text == L"?") {
@@ -430,6 +441,7 @@ std::wstring renderExponent(const Section& sec, double x, const Locale& locale) 
         e += step;
     }
     std::wstring out = digitsText(t, 0, at, d, false, locale);
+    out += L'E';
     out += e < 0 ? L'-' : (t[at].plus ? L'+' : L'\0');
     if (out.back() == L'\0') out.pop_back();
     std::wstring digits = std::to_wstring(std::abs(e));
@@ -481,7 +493,9 @@ std::wstring renderFraction(const Section& sec, double x) {
         const Token& k = t[i];
         if (i < numeratorAt) {
             if (k.type == T::digit) {
-                if (i == 0 || t[i - 1].type != T::digit) out += std::to_wstring(static_cast<long long>(whole));
+                if (i != 0 && t[i - 1].type == T::digit) continue;
+                if (whole != 0 || k.text == L"0") out += std::to_wstring(static_cast<long long>(whole));
+                else if (k.text == L"?") out += L' ';
             } else if (k.type == T::literal) {
                 out += k.text;
             } else if (k.type == T::space) {
@@ -537,10 +551,11 @@ struct When {
     long long ms{};        // milliseconds since midnight
     long long totalMs{};   // milliseconds since the epoch of the workbook's date system
 };
-bool split(double serial, bool date1904, bool millis, When& when) {
+bool split(double serial, bool date1904, long long quantum, When& when) {
     if (!(serial >= 0) || serial > 2'958'466) return false;
+    // The time is rounded to the smallest unit the format shows, as Excel does: 11:59:59.6 is 12:00:00 in h:mm.
     long long total = std::llround(serial * 86'400'000.0);
-    if (!millis) total = (total + 500) / 1000 * 1000;
+    total = (total + quantum / 2) / quantum * quantum;
     const long long days = total / 86'400'000;
     when.ms = total % 86'400'000;
     when.totalMs = total;
@@ -579,13 +594,14 @@ std::wstring two(long long n, int width) {
 }
 
 std::wstring renderDate(const Section& sec, double serial, const Locale& locale, bool date1904) {
-    bool millis = false, twelve = false;
+    long long quantum = 1000;   // milliseconds of the smallest unit shown
+    bool twelve = false;
     for (const auto& k : sec.tokens) {
-        millis |= k.type == T::subsecond;
+        if (k.type == T::subsecond) quantum = std::min<long long>(quantum, k.count >= 3 ? 1 : k.count == 2 ? 10 : 100);
         twelve |= k.type == T::ampm;
     }
     When when;
-    if (!split(serial, date1904, millis, when)) return std::wstring(10, L'#');
+    if (!split(serial, date1904, quantum, when)) return std::wstring(10, L'#');
     const Date& date = when.date;
     const long long hour = when.ms / 3'600'000, minute = when.ms / 60'000 % 60, second = when.ms / 1000 % 60;
     std::wstring out;
@@ -714,7 +730,7 @@ std::wstring generalNumber(double value, size_t maxChars, const Locale& locale) 
 
 Formatted formatNumber(double value, std::wstring_view code, const Locale& locale, bool date1904) {
     if (!std::isfinite(value)) return {L"#NUM!"};
-    if (code.empty() || sameText(code, L"general")) return {generalNumber(value, 11, locale)};
+    if (code.empty() || code.size() > maxCodeChars || sameText(code, L"general")) return {generalNumber(value, 11, locale)};
     const auto sections = parseCode(code);
     bool minus = false;
     const Section* sec = choose(sections, value, minus);
@@ -738,6 +754,7 @@ Formatted formatNumber(double value, std::wstring_view code, const Locale& local
 }
 
 Formatted formatText(std::wstring_view text, std::wstring_view code) {
+    if (code.size() > maxCodeChars) return {std::wstring(text)};
     const auto sections = parseCode(code);
     const Section* sec = sections.size() >= 4 ? &sections[3] : sections.size() == 1 && sections[0].textual ? &sections[0] : nullptr;
     if (!sec) return {std::wstring(text)};
@@ -753,7 +770,7 @@ Formatted formatText(std::wstring_view text, std::wstring_view code) {
 
 bool dateOf(double serial, bool date1904, Date& date) {
     When when;
-    if (!split(serial, date1904, false, when)) return false;
+    if (!split(serial, date1904, 1000, when)) return false;
     date = when.date;
     return true;
 }
