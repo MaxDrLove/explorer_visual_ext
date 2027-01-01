@@ -237,7 +237,9 @@ bool matchUrl(std::wstring_view s, size_t colon, size_t lower, AutoLink& out) {
     if (!isDomainCodePoint(codePointAt(s, host))) return false;
     const size_t domainEnd = scanDomain(s, host, false);
     if (domainEnd == npos) return false;
-    const size_t end = trimAutolinkEnd(s, begin, extendAutolink(s, domainEnd, out.stretchEnd));
+    const size_t stretch = extendAutolink(s, domainEnd, out.stretchEnd);
+    if (stretch - begin > kMaxAttributeValue) return false;
+    const size_t end = trimAutolinkEnd(s, begin, stretch);
     if (end <= host || end - begin > kMaxAttributeValue) return false;
     out.begin = begin;
     out.end = end;
@@ -254,7 +256,9 @@ bool matchWww(std::wstring_view s, size_t at, AutoLink& out) {
     }
     const size_t domainEnd = scanDomain(s, at, true);
     if (domainEnd == npos || domainEnd <= at + 4) return false;
-    const size_t end = trimAutolinkEnd(s, at, extendAutolink(s, domainEnd, out.stretchEnd));
+    const size_t stretch = extendAutolink(s, domainEnd, out.stretchEnd);
+    if (stretch - at > kMaxAttributeValue) return false;
+    const size_t end = trimAutolinkEnd(s, at, stretch);
     if (end <= at + 4 || end - at > kMaxAttributeValue) return false;
     out.begin = at;
     out.end = end;
