@@ -5,7 +5,32 @@ $dist = Join-Path (Split-Path $PSScriptRoot -Parent) 'dist'
 $dll = (Resolve-Path -LiteralPath (Join-Path $dist 'explorer_visual_ext.dll')).Path
 $previewId = '{df07c70c-fe85-4c71-95bc-26a3657a2b03}'
 $previewLabel = 'Explorer Visual Preview'
+$folderId = '{f51b31d6-1bd2-445c-a89a-d5689f271e29}'
+$folderLabel = 'Explorer Visual Folder Preview'
 $previewList = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\PreviewHandlers'
+# The Preview pane only hosts handlers that are listed in the per-user PreviewHandlers key.
+$previewEntries = @(
+    @{ Id = $previewId; Label = $previewLabel },
+    @{ Id = $folderId; Label = $folderLabel }
+)
+
+function Get-PreviewEntry($Entry) {
+    if (Test-Path -LiteralPath $previewList) { return (Get-Item -LiteralPath $previewList).GetValue($Entry.Id) }
+    return $null
+}
+
+function Add-PreviewEntry($Entry) {
+    if (!(Test-Path -LiteralPath $previewList)) { New-Item -Path $previewList | Out-Null }
+    New-ItemProperty -LiteralPath $previewList -Name $Entry.Id -PropertyType String -Value $Entry.Label -Force | Out-Null
+}
+
+# Removes an entry this product wrote, and the list itself when that leaves it empty (register.ps1 may have created it).
+function Remove-PreviewEntry($Entry) {
+    if ((Get-PreviewEntry $Entry) -ne $Entry.Label) { return }
+    Remove-ItemProperty -LiteralPath $previewList -Name $Entry.Id
+    $list = Get-Item -LiteralPath $previewList
+    if (!$list.ValueCount -and !$list.SubKeyCount) { Remove-Item -LiteralPath $previewList }
+}
 
 function Test-LoadsDll($process) {
     try { return [bool]($process.Modules | Where-Object { $_.ModuleName -eq 'explorer_visual_ext.dll' }) }

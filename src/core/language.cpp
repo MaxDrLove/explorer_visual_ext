@@ -52,6 +52,12 @@ constexpr Translation kTranslations[]{
         {L"Export the preview pane image", L"Exporter l’image du volet de prévisualisation"},
         {L"Write the file-type icons", L"Écrire les icônes de type de fichier"},
         {L"Start the preview at row N", L"Commencer l’aperçu à la ligne N"},
+        {L"Draw the page for a pane of that size", L"Dessiner la page pour un volet de cette taille"},
+        {L"Expected a pane size like 800x600 after --view", L"Taille de volet attendue après --view, par exemple 800x600"},
+        {L"Expected a DPI between 48 and 480 after --dpi", L"Résolution entre 48 et 480 ppp attendue après --dpi"},
+        {L"Folder previews are disabled in config.json", L"Les aperçus de dossiers sont désactivés dans config.json"},
+        {L"Expected theme light, dark or auto", L"Thème attendu : light, dark ou auto"},
+        {L"Expected folders true or false", L"true ou false attendu pour folders"},
         {L"Visible rows", L"Lignes affichées"},
         {L"Expected a row number after --first", L"Numéro de ligne attendu après --first"},
         {L"Expected language auto, en or fr", L"Langue attendue : auto, en ou fr"},
@@ -170,6 +176,10 @@ constexpr Translation kTranslations[]{
 #include "i18n/data.inc"
 #include "i18n/text_extra.inc"
 #include "i18n/structured.inc"
+#include "i18n/rich.inc"
+#include "i18n/sheet.inc"
+#include "i18n/dump.inc"
+#include "i18n/folder.inc"
 };
 }
 

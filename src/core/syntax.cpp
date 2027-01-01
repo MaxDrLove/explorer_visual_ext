@@ -318,13 +318,15 @@ const std::vector<Entry>& table() {
             add(L" .py .pyw .pyi ", g);
             g = hashLike(L"alias and begin break case class def defined? do else elsif end ensure for if in module "
                 L"next nil not or redo rescue retry return self super then undef unless until when while yield "
-                L"require require_relative include extend attr_accessor attr_reader attr_writer puts print lambda proc",
+                L"require require_relative include extend prepend attr_accessor attr_reader attr_writer puts print "
+                L"lambda proc public private protected module_function raise fail loop catch throw block_given? "
+                L"define_method __FILE__ __method__ __dir__",
                 L"", L"true false nil");
             g.pascal = g.symbols = true;
             g.heredoc = 1;
             g.blockOpen = L"=begin";
             g.blockClose = L"=end";
-            add(L" .rb .rake .gemspec ", g);
+            add(L" .rb .rbw .ru .rake .gemspec .podspec .rbi .jbuilder .thor ", g);
             g = cLike(L"abstract and array as break callable case catch class clone const continue declare default "
                 L"do echo else elseif empty extends final finally fn for foreach function global goto if implements "
                 L"include include_once instanceof insteadof interface isset list match namespace new or print "
@@ -621,7 +623,7 @@ const std::vector<Entry>& table() {
             add(L" .org ", flavored(Flavor::org));
             g = flavored(Flavor::markup);
             add(L" .xaml .csproj .vbproj .fsproj .vcxproj .props .targets .resx .xsd .xsl .xslt .plist .rss .atom "
-                L".kml .gpx ", g);
+                L".kml .gpx .erb ", g);
             g.sfc = true;
             add(L" .vue .svelte .astro ", g);
             g = flavored(Flavor::css);

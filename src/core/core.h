@@ -77,6 +77,10 @@ struct PreviewPage {
     size_t first{}, visible{}, total{};
 };
 struct IFormatHandler;
+// Colour scheme of the drawn pages. The default is a white, professional light page; `automatic` follows Windows' app
+// theme and `dark` forces the dark palette. Set from config.json ("theme") by HandlerRegistry::configured().
+enum class Theme { light, dark, automatic };
+void setTheme(Theme theme) noexcept;
 struct Language {
     LANGID id = GetUserDefaultUILanguage();
     [[nodiscard]] bool french() const noexcept { return PRIMARYLANGID(id) == LANG_FRENCH; }
@@ -86,6 +90,10 @@ struct Language {
     // English -> French pairs, exposed so tests can reject duplicate or empty entries.
     [[nodiscard]] static std::span<const std::pair<std::wstring_view, std::wstring_view>> translations() noexcept;
 };
+// Size in pixels of the window a preview is drawn for, and its DPI. Zero size means unknown: the page is then a square.
+struct Viewport {
+    UINT width{}, height{}, dpi = 96;
+};
 struct Document {
     std::string extension;
     std::shared_ptr<IByteStream> stream;
@@ -94,7 +102,15 @@ struct Document {
     Language language;
     // Lets a handler keep a parsed structure between the renders of one document (scrolling re-renders).
     mutable std::shared_ptr<void> cache;
+    // Set by the Preview pane before each render; handlers that draw rectangular pages read it through pageSize().
+    mutable Viewport view;
 };
+// The page a preview is drawn on: the pane's own rectangle when the shell supplied one, otherwise a `side` square.
+// Thumbnails always pass view == 0, so they stay square.
+[[nodiscard]] inline Viewport pageSize(const Document& doc, UINT side) noexcept {
+    if (!doc.view.width || !doc.view.height) return {side, side};
+    return {std::clamp<UINT>(doc.view.width, 240, maxSide), std::clamp<UINT>(doc.view.height, 160, maxSide)};
+}
 struct IFormatHandler {
     virtual ~IFormatHandler() = default;
     [[nodiscard]] virtual std::string_view name() const noexcept = 0;
@@ -131,6 +147,9 @@ const IFormatHandler& binaryThumb();
 const IFormatHandler& paletteFile();
 const IFormatHandler& fontFile();
 const IFormatHandler& dataFile();
+const IFormatHandler& richDocument();   // .md .markdown .html .htm: formatted, script-free rendering
+const IFormatHandler& spreadsheet();    // .xlsx .xlsm .xltx .xltm
+const IFormatHandler& dataDump();       // .dat .bin
 // Optional groups: declared always, defined (and registered) only when their CMake option is ON.
 const IFormatHandler& systemCodec();    // ENABLE_EXTRA_CODECS
 const IFormatHandler& rasterExtra();    // ENABLE_EXTRA_CODECS
@@ -146,19 +165,30 @@ class HandlerRegistry {
     std::vector<std::string> disabled_;
 public:
     Language language;
+    Theme theme = Theme::light;
+    bool folders = true;   // config.json "folders": false turns the folder preview off
     // Windows 11 already thumbnails, previews and icons these formats. Archives left the list because Explorer shows
-    // no contents for them; those extensions are registered for the preview pane only (see kPreviewOnly).
+    // no contents for them, and .html/.htm because its preview pane only shows their source text; those extensions
+    // are registered for the preview pane only (see kPreviewOnly).
     static constexpr std::string_view kWindowsNativeBlocklist[]{
         ".jpg",".jpeg",".png",".bmp",".dib",".gif",".tif",".tiff",
-        ".webp",".jxr",".wdp",".hdp",".txt",".rtf",".pdf",".xps",".oxps",".html",
-        ".htm",".mht",".mhtml",".xml",".ini",".log",".ttf",".otf",".ttc",".fon"
+        ".webp",".jxr",".wdp",".hdp",".txt",".rtf",".pdf",".xps",".oxps",
+        ".mht",".mhtml",".xml",".ini",".log",".ttf",".otf",".ttc",".fon"
     };
-    // Native archives: the preview pane lists their folders and files; thumbnails and icons stay Windows'.
+    // Native archives (the preview pane lists their folders and files) and web pages (the preview pane renders them):
+    // thumbnails and icons stay Windows'.
     static constexpr std::string_view kPreviewOnly[]{
         ".zip",".rar",".7z",".tar",".gz",".tgz",".bz2",".tbz2",".xz",".txz",".zst",".tzst",
-        ".cab",".iso",".lzh",".lha"
+        ".cab",".iso",".lzh",".lha",".html",".htm"
     };
     [[nodiscard]] static bool previewOnly(std::string_view extension);
+    // Preview-pane handlers that are deliberately taken over from whatever Windows, Office or another product registers
+    // for these extensions (the registration remembers what it replaced and unregistering puts it back). Any other
+    // extension only gets a free slot, or one that holds Windows' generic text previewer.
+    static constexpr std::string_view kPreviewTakeover[]{
+        ".md",".markdown",".html",".htm",".xlsx",".xlsm",".xltx",".xltm"
+    };
+    [[nodiscard]] static bool takesOverPreview(std::string_view extension);
     // Extensions whose thumbnail is deliberately taken over from an existing system or third-party
     // provider so every thumbnail carries the same file-type badge as a PDF. Nothing else may override.
     static constexpr std::string_view kThumbnailOverrides[]{".svg",".svgz",".ico",".cur"};

@@ -28,7 +28,7 @@ class CodeTextHandler final : public IFormatHandler {
     std::string_view name() const noexcept override { return "CodeTextHandler"; }
     bool range_read() const noexcept override { return true; }
     std::span<const std::string_view> extensions() const noexcept override {
-        static constexpr std::string_view list[]{".md",".json",".jsonl",".yaml",".yml",".toml",".env",
+        static constexpr std::string_view list[]{".json",".jsonl",".yaml",".yml",".toml",".env",
             ".csv",".tsv",".sql",".c",".cpp",".cc",".h",".hpp",".rs",".py",".js",".ts",".tsx",".cs",
             ".go",".java",".ps1",".sh",".bat",".cmake",".srt",".vtt",
             ".webmanifest",".jsonc",".json5",".topojson",".ndjson",".jsonld",
@@ -39,11 +39,11 @@ class CodeTextHandler final : public IFormatHandler {
             ".dockerignore",".npmrc",".envrc",".reg",".desktop",".ics",
             ".tf",".tfvars",".hcl",".nix",".gradle",".mk",".dockerfile",
             ".cxx",".hh",".hxx",".inl",".ipp",".ino",".kt",".kts",".swift",".scala",".sbt",".dart",".groovy",
-            ".rb",".rake",".gemspec",".php",".pl",".pm",".lua",".r",".jl",".hs",".ex",".exs",".erl",".hrl",
+            ".rb",".rbw",".ru",".rake",".gemspec",".podspec",".rbi",".jbuilder",".thor",".erb",".php",".pl",".pm",".lua",".r",".jl",".hs",".ex",".exs",".erl",".hrl",
             ".clj",".cljs",".cljc",".edn",".lisp",".el",".scm",".rkt",".fs",".fsx",".fsi",".ml",".mli",
             ".vb",".vbs",".zig",".nim",".gd",".proto",".graphql",".gql",".glsl",".hlsl",".wgsl",".frag",
             ".vert",".comp",".fx",".asm",".nasm",
-            ".tex",".latex",".sty",".cls",".bib",".rst",".adoc",".asciidoc",".markdown",".mdx",".diff",".patch",
+            ".tex",".latex",".sty",".cls",".bib",".rst",".adoc",".asciidoc",".mdx",".diff",".patch",
             ".zsh",".bash",".ksh",".cmd",".psm1",".psd1",".pyw",".pyi",
             ".s",".prisma",".metal",".cu",".cuh",".org",".fish",".ass",".ssa",".sub",".lrc"};
         return list;

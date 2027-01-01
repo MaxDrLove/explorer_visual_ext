@@ -101,7 +101,16 @@ wil::com_ptr<IXmlReader> xmlReader(Bytes bytes) {
     THROW_IF_FAILED(xml->SetInput(memoryStream(bytes).get()));
     return xml;
 }
+namespace {
+std::atomic<Theme> currentTheme{Theme::light};
+}
+void setTheme(Theme theme) noexcept { currentTheme = theme; }
 bool lightTheme() {
+    switch (currentTheme.load()) {
+    case Theme::light: return true;
+    case Theme::dark: return false;
+    case Theme::automatic: break;
+    }
     DWORD light = 1, size = sizeof(light);
     const auto rc = RegGetValueW(HKEY_CURRENT_USER,
         L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme",
@@ -122,9 +131,9 @@ ID2D1Factory* sharedFactory() {
     return instance;
 }
 }
-Canvas::Canvas(UINT side) {
-    THROW_HR_IF(E_INVALIDARG, !side || side > maxSide);
-    THROW_IF_FAILED(imaging()->CreateBitmap(side, side, GUID_WICPixelFormat32bppPBGRA,
+Canvas::Canvas(UINT width, UINT height) {
+    THROW_HR_IF(E_INVALIDARG, !width || !height || width > maxSide || height > maxSide);
+    THROW_IF_FAILED(imaging()->CreateBitmap(width, height, GUID_WICPixelFormat32bppPBGRA,
         WICBitmapCacheOnLoad, bitmap_.put()));
     factory = sharedFactory();
     THROW_IF_FAILED(factory->CreateWicBitmapRenderTarget(bitmap_.get(),

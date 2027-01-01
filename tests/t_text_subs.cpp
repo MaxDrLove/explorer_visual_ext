@@ -1,5 +1,6 @@
 #include "harness.h"
 #include "t_text_cpu.h"
+#include "txt_page.h"
 #include "txt_subs.h"
 using namespace eve;
 using namespace tests;
@@ -420,7 +421,8 @@ EVE_TEST(text_subs_fall_back_to_the_code_view) {
 EVE_TEST(text_subs_rows_show_number_time_and_text) {
     const auto p = parsed(".srt", srtText);
     const auto page = pageOf(p.doc, 0);
-    const float font = 400.f / 38, advance = font * .55f, margin = font * .45f;
+    const auto g = txt::geometryOf({400, 400}, true);
+    const float advance = g.advance(), margin = g.margin;
     const float numberFrom = margin, numberTo = margin + advance;
     const float timeFrom = margin + 2.5f * advance, timeTo = timeFrom + 27 * advance;   // "00:00:01,000 → 00:00:03,500"
     const float textFrom = timeTo + 1.5f * advance;

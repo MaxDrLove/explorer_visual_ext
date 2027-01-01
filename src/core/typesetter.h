@@ -20,12 +20,12 @@ struct Typesetter {
         THROW_IF_FAILED(format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP));
         THROW_IF_FAILED(factory->CreateEllipsisTrimmingSign(format.get(), ellipsis.put()));
         canvas.target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-        // Dark and light themes follow the familiar VS Code Dark+/Light+ colours.
+        // The light theme is GitHub's (white page, red keywords, dark blue strings); the dark theme is VS Code Dark+.
         constexpr UINT colors[][inkCount]{
             {0xe1e8f3, 0x90a2be, 0x569cd6, 0x4ec9b0, 0xce9178, 0xb5cea8, 0x6a9955, 0xdcdcaa, 0x9cdcfe, 0x4fc1ff,
              0x7fd28b, 0xff7b72, 0xffffff},
-            {0x152333, 0x687888, 0x0000ff, 0x267f99, 0xa31515, 0x098658, 0x008000, 0x795e26, 0x001080, 0x0451a5,
-             0x1a7f37, 0xcf222e, 0xffffff}};
+            {0x24292f, 0x8c959f, 0xcf222e, 0x953800, 0x0a3069, 0x0550ae, 0x6e7781, 0x8250df, 0x116329, 0x0550ae,
+             0x116329, 0x82071e, 0xffffff}};
         for (size_t i = 0; i < inkCount; ++i)
             THROW_IF_FAILED(canvas.target->CreateSolidColorBrush(D2D1::ColorF(colors[light][i]), inks[i].put()));
     }

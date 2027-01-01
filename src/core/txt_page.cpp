@@ -1,12 +1,28 @@
 #include "txt_page.h"
 
 namespace eve::txt {
-Sheet::Sheet(UINT side, bool preview, Language lang)
-    : canvas(side), light(lightTheme()), edge(static_cast<float>(side)),
-      font(preview ? std::clamp(edge / 38, 10.f, 19.f) : std::max(5.f, edge / 15)),
-      step(font * 1.42f), margin(font * .45f), head(step * 1.3f), language(lang),
-      print(canvas, font, light, lang) {
-    canvas.fill({0, 0, edge, edge}, background());
+namespace {
+float scaleOf(const Viewport& page) noexcept { return std::clamp(page.dpi, 96u, 384u) / 96.f; }
+}
+// A preview uses small type (about 12 px, scaled with the DPI) on a white page; a thumbnail stays large enough to read.
+Geometry geometryOf(Viewport page, bool preview) noexcept {
+    const float edge = static_cast<float>(page.width), scale = scaleOf(page);
+    const float font = preview ? std::clamp(edge / scale / 60, 11.f, 13.5f) * scale : std::max(5.f, edge / 15);
+    const float step = font * (preview ? 1.5f : 1.42f);
+    return {edge, static_cast<float>(page.height), font, step, font * (preview ? .8f : .45f), step * 1.3f};
+}
+float codeGutter(const Geometry& g, size_t lines, bool preview) noexcept {
+    // Line numbers right-aligned in a pale gutter on a preview; a thumbnail keeps them inline and tight.
+    if (!preview) return g.font * 1.9f;
+    return g.margin + static_cast<float>(std::max<size_t>(digitsOf(lines), 3)) * g.advance() + g.font * 1.1f;
+}
+float codeTop(const Geometry& g, bool preview) noexcept { return preview ? g.margin * .8f : g.margin; }
+
+Sheet::Sheet(Viewport page, bool preview, Language lang) : Sheet(page, geometryOf(page, preview), lang) {}
+Sheet::Sheet(Viewport page, const Geometry& g, Language lang)
+    : canvas(page.width, page.height), light(lightTheme()), edge(g.edge), height(g.height), font(g.font), step(g.step),
+      margin(g.margin), head(g.head), language(lang), print(canvas, font, light, lang) {
+    canvas.fill({0, 0, edge, height}, background());
 }
 
 void Sheet::strong(View text, float x, float y, float width, Typesetter::Ink ink, bool trim) {
@@ -50,15 +66,22 @@ size_t spanAllowance(size_t rows) noexcept {
 }
 
 Result<PreviewPage> codePage(const Document& doc, const Model& model, UINT side, size_t first, bool preview) {
-    Sheet sheet(side, preview, doc.language);
+    Sheet sheet(pageOf(doc, side, preview), preview, doc.language);
     const float edge = sheet.edge, step = sheet.step, margin = sheet.margin, font = sheet.font;
-    float top = margin;
+    const Geometry measures{edge, sheet.height, font, step, margin, sheet.head};
+    const size_t total = model.lines.size();
+    const float gutter = codeGutter(measures, total, preview);
+    const float numbers = gutter - margin - font * 1.1f;
+    if (preview) {
+        sheet.canvas.fill({0, 0, gutter - font * .5f, sheet.height}, sheet.header());
+        sheet.canvas.fill({gutter - font * .5f, 0, gutter - font * .5f + 1, sheet.height}, sheet.rule());
+    }
+    float top = codeTop(measures, preview);
     if (preview && model.truncated) top = sheet.banner(doc.language.text(L"First 2 MiB shown")) + margin * .6f;
-    const float bottom = preview ? edge : edge - step;
-    const size_t total = model.lines.size(), capacity = sheet.rows(top, bottom, preview);
+    const float bottom = preview ? sheet.height : sheet.height - step;
+    const size_t capacity = sheet.rows(top, bottom, preview);
     first = preview ? std::min(first, total > capacity ? total - capacity : 0) : 0;
     const size_t count = std::min(capacity, total - first);
-    const float gutter = preview ? font * std::max(2.8f, .85f + .55f * static_cast<float>(digitsOf(total))) : font * 1.9f;
     auto lexer = model.lexerBefore(first);
     const size_t allowance = spanAllowance(count);
     std::vector<syntax::Span> spans;
@@ -72,8 +95,7 @@ Result<PreviewPage> codePage(const Document& doc, const Model& model, UINT side,
         if (spans.size() > allowance) spans.resize(allowance);
         show(raw, spans, shown);
         if (preview)
-            sheet.print.draw(std::to_wstring(index + 1), margin, y, gutter - margin - font * .5f, step,
-                             Typesetter::faint, {}, true);
+            sheet.print.draw(std::to_wstring(index + 1), margin, y, numbers, step, Typesetter::faint, {}, true);
         else
             sheet.print.draw(std::to_wstring(index + 1), margin, y, gutter - margin, step, Typesetter::faint);
         sheet.print.draw(shown.view, gutter, y, edge - gutter - margin, step, Typesetter::plain, spans);
@@ -83,17 +105,19 @@ Result<PreviewPage> codePage(const Document& doc, const Model& model, UINT side,
 }
 
 Result<PreviewPage> tablePage(const Document& doc, const Model& model, UINT side, size_t first, bool preview) {
-    Sheet sheet(side, preview, doc.language);
+    Sheet sheet(pageOf(doc, side, preview), preview, doc.language);
     const float edge = sheet.edge, step = sheet.step, margin = sheet.margin, font = sheet.font;
-    float top = margin;
+    float top = codeTop({edge, sheet.height, font, step, margin, sheet.head}, preview);
     if (preview && model.truncated) top = sheet.banner(doc.language.text(L"First 2 MiB shown")) + margin * .6f;
-    const float bottom = preview ? edge : edge - step;
+    const float bottom = preview ? sheet.height : sheet.height - step;
     const size_t total = model.lines.size(), rows = sheet.rows(top, bottom, preview);
     const bool scrolls = preview && total > rows && rows > 1;
     const size_t capacity = scrolls ? rows - 1 : std::min(rows, total);
     first = scrolls ? std::min(first, total - capacity) : 0;
     const size_t start = scrolls ? std::max<size_t>(first, 1) : 0;
-    const size_t columns = std::max<size_t>(1, std::min<size_t>(model.table.columns, preview ? 4 : 3));
+    // A wide pane shows more columns: each one keeps about twelve characters of room.
+    const size_t fit = preview ? std::clamp<size_t>(static_cast<size_t>(edge / (font * 12)), 2, 8) : 3;
+    const size_t columns = std::max<size_t>(1, std::min<size_t>(model.table.columns, fit));
     const float width = edge / static_cast<float>(columns);
     const UINT rule = sheet.rule();
     for (size_t row = 0; row < capacity + scrolls; ++row) {
@@ -106,8 +130,10 @@ Result<PreviewPage> tablePage(const Document& doc, const Model& model, UINT side
             const float x = static_cast<float>(c) * width;
             sheet.canvas.fill({x, y, x + 1, y + step}, rule);
             const auto value = cell(line, model.table.delimiter);
-            sheet.print.draw(value, x + margin, y, width - margin, step,
-                             index == 0 ? Typesetter::keyword : Typesetter::plain);
+            if (index == 0)
+                sheet.strong(value, x + margin, y, width - margin, Typesetter::plain, true);
+            else
+                sheet.print.draw(value, x + margin, y, width - margin, step, Typesetter::plain);
         }
     }
     if (!preview) sheet.print.extension_badge(doc.extension, edge, bottom, font, step, margin);

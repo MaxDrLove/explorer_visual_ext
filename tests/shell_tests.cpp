@@ -231,6 +231,68 @@ void lifetime(HMODULE dll) {
     stream.reset();
     THROW_HR_IF(E_FAIL, !DeleteFileW(file.c_str()));   // the stream denied deletion while it was open
 }
+// A takeover replaces another product's preview handler, and uninstalling puts back exactly what it replaced.
+void takeover(HKEY classes, Status add, Status remove) {
+    constexpr auto slot = L"\\ShellEx\\{8895b1c6-b41f-4c1c-a562-0d564250836f}";
+    const wchar_t rival[] = L"{00000000-0000-0000-0000-000000000002}", later[] = L"{00000000-0000-0000-0000-000000000003}";
+    const wchar_t genericText[] = L"{1531d583-8375-4d3f-b5fb-d23bbd169f22}";
+    const auto seed = [&](const std::wstring& path, const wchar_t* data) {
+        THROW_IF_WIN32_ERROR(RegSetKeyValueW(classes, path.c_str(), nullptr, REG_SZ, data,
+            static_cast<DWORD>((wcslen(data) + 1) * sizeof(wchar_t))));
+    };
+    const auto read = [&](const std::wstring& path, const wchar_t* name) {
+        wchar_t buf[128]{};
+        DWORD n = sizeof(buf);
+        const auto rc = RegGetValueW(classes, path.c_str(), name, RRF_RT_REG_SZ, nullptr, buf, &n);
+        if (rc != ERROR_FILE_NOT_FOUND && rc != ERROR_PATH_NOT_FOUND) THROW_IF_WIN32_ERROR(rc);
+        return std::wstring(buf);
+    };
+    const auto value = [&](const std::wstring& path) { return read(path, nullptr); };
+    const auto exists = [&](const std::wstring& path) {
+        wil::unique_hkey key;
+        return RegOpenKeyExW(classes, path.c_str(), 0, KEY_READ, key.put()) == ERROR_SUCCESS;
+    };
+    wchar_t previewId[39]{}, folderId[39]{};
+    THROW_HR_IF(E_FAIL, !StringFromGUID2(__uuidof(shell::Preview), previewId, ARRAYSIZE(previewId)) ||
+                        !StringFromGUID2(__uuidof(shell::FolderPreview), folderId, ARRAYSIZE(folderId)));
+    const auto journal = std::wstring(L"CLSID\\") + previewId + L"\\Takeover";
+    const std::wstring md = std::wstring(L".md") + slot, html = std::wstring(L".html") + slot,
+                       htmlfile = std::wstring(L"htmlfile") + slot, bat = std::wstring(L".bat") + slot,
+                       batfile = std::wstring(L"batfile") + slot;
+    const auto clean = [&] {
+        for (const auto key : {L".md", L".html", L"htmlfile", L".bat", L"batfile", L".markdown", L"Directory"})
+            (void)RegDeleteTreeW(classes, key);
+    };
+    clean();
+    auto cleanup = wil::scope_exit([&] { clean(); });
+    // .md belongs to a rival; .html is shadowed by a rival at its ProgID; .bat only by Windows' generic text previewer.
+    seed(md, rival);
+    seed(L".html", L"htmlfile");
+    seed(htmlfile, rival);
+    seed(L".bat", L"batfile");
+    seed(batfile, genericText);
+    THROW_IF_FAILED(add());
+    THROW_IF_FAILED(add());   // installing again must not journal the handler that now is ours
+    THROW_HR_IF(E_FAIL, value(md) != previewId || value(html) != previewId || value(htmlfile) != previewId);
+    THROW_HR_IF(E_FAIL, value(bat) != previewId || value(batfile) != previewId);
+    THROW_HR_IF(E_FAIL, value(std::wstring(L".markdown") + slot) != previewId);
+    THROW_HR_IF(E_FAIL, value(std::wstring(L"Directory") + slot) != folderId);
+    THROW_HR_IF(E_FAIL, read(journal, L".md") != rival || read(journal, L"htmlfile") != rival ||
+                        read(journal, L"batfile") != genericText || !exists(journal));
+    THROW_IF_FAILED(remove());
+    THROW_HR_IF(E_FAIL, value(md) != rival || value(htmlfile) != rival || value(batfile) != genericText);
+    THROW_HR_IF(E_FAIL, exists(std::wstring(L".html\\ShellEx")));
+    THROW_HR_IF(E_FAIL, !exists(L".html"));
+    THROW_HR_IF(E_FAIL, exists(std::wstring(L".bat\\ShellEx")));
+    THROW_HR_IF(E_FAIL, exists(L".markdown") || exists(L"Directory") || exists(journal) ||
+                        exists(std::wstring(L"CLSID\\") + previewId) || exists(std::wstring(L"CLSID\\") + folderId));
+
+    // A handler somebody else installed after us is theirs: uninstalling neither restores nor removes it.
+    THROW_IF_FAILED(add());
+    seed(md, later);
+    THROW_IF_FAILED(remove());
+    THROW_HR_IF(E_FAIL, value(md) != later || value(batfile) != genericText || exists(journal));
+}
 void registration(HMODULE dll, const wchar_t* filename) {
     auto config = HandlerRegistry::configured();
     THROW_HR_IF(E_FAIL, !config || config->lookup(".RS") || !config->lookup(".md") || !config->lookup(".cpp") ||
@@ -259,7 +321,7 @@ void registration(HMODULE dll, const wchar_t* filename) {
     seed(L".yaml", L"Vendor.Yaml");
     seed(std::wstring(L"Vendor.Yaml") + preview, other);
     seed(std::wstring(L"SystemFileAssociations\\text") + preview, other);
-    // A generic text previewer that the user set up by hand in HKCU for one extension is left alone, not fought over.
+    // A generic text previewer is only a fallback, also when it sits at the extension itself: it is replaced and comes back.
     seed(std::wstring(L".lua") + preview, genericText);
     // Another product's thumbnails for .zip stay in place: archives only ever get the preview slot.
     constexpr auto zipThumbnail = L".zip\\ShellEx\\{e357fccd-a995-4576-b01f-234630154e96}";
@@ -292,7 +354,9 @@ void registration(HMODULE dll, const wchar_t* filename) {
     THROW_HR_IF(E_FAIL, value(std::wstring(L".toml") + preview).empty());
     THROW_HR_IF(E_FAIL, !value(std::wstring(L".json") + preview).empty());
     THROW_HR_IF(E_FAIL, !value(std::wstring(L".yaml") + preview).empty());
-    THROW_HR_IF(E_FAIL, value(std::wstring(L".lua") + preview) != genericText);
+    wchar_t previewId[39]{};
+    THROW_HR_IF(E_FAIL, !StringFromGUID2(__uuidof(shell::Preview), previewId, ARRAYSIZE(previewId)));
+    THROW_HR_IF(E_FAIL, value(std::wstring(L".lua") + preview) != previewId);
     // Extensions with a competing thumbnail provider are replaced in HKCU only.
     THROW_HR_IF(E_FAIL, value(L".svg\\ShellEx\\{e357fccd-a995-4576-b01f-234630154e96}").empty());
     for (const auto ext : HandlerRegistry::kWindowsNativeBlocklist) {
@@ -316,6 +380,7 @@ void registration(HMODULE dll, const wchar_t* filename) {
     wil::unique_hkey leftover;
     THROW_HR_IF(E_FAIL, RegOpenKeyExW(classes.get(), L".qoi", 0, KEY_READ, leftover.put()) == ERROR_SUCCESS);
     THROW_HR_IF(E_FAIL, RegOpenKeyExW(classes.get(), L".svg", 0, KEY_READ, leftover.put()) == ERROR_SUCCESS);
+    takeover(classes.get(), add, remove);
 
     // A checkout that was moved leaves entries of ours pointing at the old folder: they follow the DLL on install and go
     // away on uninstall. A server with another file name is someone else's: it is refused and never removed.

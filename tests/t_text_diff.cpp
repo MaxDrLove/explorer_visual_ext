@@ -1,6 +1,7 @@
 #include "harness.h"
 #include "t_text_cpu.h"
 #include "txt_diff.h"
+#include "txt_page.h"
 using namespace eve;
 using namespace tests;
 
@@ -153,8 +154,8 @@ struct Gutters {
     float oldFrom, oldTo, newFrom, newTo;
 };
 Gutters guttersOf(UINT side, size_t largest) {
-    const float font = std::clamp(static_cast<float>(side) / 38, 10.f, 19.f);
-    const float advance = font * .55f, margin = font * .45f;
+    const auto g = txt::geometryOf({side, side}, true);
+    const float advance = g.advance(), margin = g.margin;
     const float number = static_cast<float>(std::max<size_t>(2, std::to_string(largest).size())) * advance;
     const float xNew = margin + number + advance;
     return {margin, margin + number, xNew, xNew + number};

@@ -29,7 +29,8 @@ public:
     wil::com_ptr<ID2D1Factory> factory;
     wil::com_ptr<ID2D1RenderTarget> target;
     wil::com_ptr<ID2D1SolidColorBrush> brush;
-    explicit Canvas(UINT side);
+    explicit Canvas(UINT side) : Canvas(side, side) {}
+    Canvas(UINT width, UINT height);
     void fill(D2D1_RECT_F rect, UINT rgb);
     Bitmap finish();
 };

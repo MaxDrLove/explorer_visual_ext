@@ -1,6 +1,7 @@
 #include "harness.h"
 #include "t_text_cpu.h"
 #include "txt_doc.h"
+#include "txt_page.h"
 #include <atomic>
 using namespace eve;
 using namespace tests;
@@ -405,13 +406,14 @@ EVE_TEST(text_dense_lines_keep_a_page_cheap) {
         CHECK(numbers == 60);   // the lexer itself is not limited
     }
     const auto page = pageOf(doc, 0);
-    CHECK(page.total == 30 && page.visible == 26);
+    const auto g = txt::geometryOf({400, 400}, true);
+    const float advance = g.advance(), step = g.step, gutter = txt::codeGutter(g, 30, true), top = txt::codeTop(g, true);
+    const auto rows = static_cast<size_t>((400 - top) / step);
+    CHECK(page.total == 30 && page.visible == rows);
 
-    const float font = 400.f / 38, advance = font * .55f, step = font * 1.42f, margin = font * .45f;
-    const float gutter = font * 2.8f;
     // Direction of the strongest ink of one character cell, which does not depend on how much the glyph covers.
     const auto tint = [&](size_t row, size_t column) {
-        const float x0 = gutter + static_cast<float>(column) * advance, y0 = margin + static_cast<float>(row) * step;
+        const float x0 = gutter + static_cast<float>(column) * advance, y0 = top + static_cast<float>(row) * step;
         const auto base = pixel(page.bitmap, page.bitmap.width - 3, static_cast<UINT>(y0 + step / 2));
         int strongest = 0;
         std::array<double, 3> out{};
@@ -430,7 +432,7 @@ EVE_TEST(text_dense_lines_keep_a_page_cheap) {
         return std::abs(a[0] - b[0]) + std::abs(a[1] - b[1]) + std::abs(a[2] - b[2]);
     };
     const auto number = [&](size_t row, size_t k) { return tint(row, 1 + 2 * k); };   // "[1,1,1,..."
-    for (const size_t row : {0u, 13u, 25u}) {
+    for (const size_t row : {size_t{0}, rows / 2, rows - 1}) {
         CHECK(apart(number(row, 1), number(row, 6)) < .04);       // the first runs are coloured...
         CHECK(apart(number(row, 15), number(row, 27)) < .04);     // ...the rest of the line is plain
         CHECK(apart(number(row, 6), number(row, 15)) > .08);

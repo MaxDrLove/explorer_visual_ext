@@ -108,6 +108,7 @@ void log(const char* message) noexcept try {
 
 Result<HandlerRegistry> HandlerRegistry::configured() {
     HandlerRegistry registry;
+    setTheme(registry.theme);
     const auto path = appDirectory() + L"\\config.json";
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
         const DWORD e = GetLastError();
@@ -127,6 +128,20 @@ Result<HandlerRegistry> HandlerRegistry::configured() {
             auto language = Language::parse(value.get_ref<const std::string&>());
             if (!language) return std::unexpected(language.error());
             registry.language = *language;
+            continue;
+        }
+        if (ext == "folders") {
+            if (!value.is_boolean()) return fail("Expected folders true or false", E_INVALIDARG);
+            registry.folders = value.get<bool>();
+            continue;
+        }
+        if (ext == "theme") {
+            const auto name = value.is_string() ? value.get<std::string>() : std::string();
+            if (name == "light") registry.theme = Theme::light;
+            else if (name == "dark") registry.theme = Theme::dark;
+            else if (name == "auto") registry.theme = Theme::automatic;
+            else return fail("Expected theme light, dark or auto", E_INVALIDARG);
+            setTheme(registry.theme);
             continue;
         }
         if (!value.is_boolean() || !registry.lookup(ext))
@@ -152,6 +167,9 @@ bool HandlerRegistry::blocked(std::string_view ext) {
 bool HandlerRegistry::previewOnly(std::string_view ext) {
     return std::ranges::contains(kPreviewOnly, lower(ext));
 }
+bool HandlerRegistry::takesOverPreview(std::string_view ext) {
+    return std::ranges::contains(kPreviewTakeover, lower(ext));
+}
 bool HandlerRegistry::overrides(std::string_view ext) {
     return std::ranges::contains(kThumbnailOverrides, lower(ext));
 }
@@ -159,7 +177,7 @@ std::span<const IFormatHandler* const> HandlerRegistry::handlers() {
     static const IFormatHandler* const all[]{
         &vectorSvg(), &rasterExt(), &rawExif(), &model3D(), &codeText(), &archiveList(), &iconFile(),
         &structuredDoc(), &packedArchive(), &compressedStream(), &zipImage(), &binaryThumb(), &paletteFile(),
-        &fontFile(), &dataFile(),
+        &fontFile(), &dataFile(), &richDocument(),
 #if ENABLE_EXTRA_CODECS
         &systemCodec(), &rasterExtra(), &postScript(), &paintApp(),
 #endif

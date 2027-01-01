@@ -1,4 +1,5 @@
 #include "server.h"
+#include "folder_page.h"
 #include "graphics.h"
 #include <shobjidl.h>
 #include <thumbcache.h>
@@ -130,7 +131,44 @@ struct PropertyStore final : Provider<IPropertyStore> {
     HRESULT STDMETHODCALLTYPE Commit() noexcept override { return STG_E_ACCESSDENIED; }
 };
 
-struct Preview final : Provider<IPreviewHandler, IOleWindow, IObjectWithSite> {
+// Where a preview window gets its pages from: the stream of a file (Preview) or the path of a folder (FolderPreview).
+// Both sources offer loaded(), page() and release() to PreviewWindow and carry the COM interfaces of a preview handler.
+struct StreamSource : Provider<IPreviewHandler, IOleWindow, IObjectWithSite> {
+protected:
+    [[nodiscard]] bool loaded() const noexcept { return doc.has_value(); }
+    Result<PreviewPage> page(UINT side, const Viewport& view, size_t at) {
+        if (const auto hr = ensureDocument(); FAILED(hr)) return fail("The document cannot be opened", hr);
+        doc->view = view;
+        return doc->handler->render_preview_page(*doc, side, at);
+    }
+    void release() noexcept { reset(); }
+};
+struct FolderSource : Object<IInitializeWithItem, IPreviewHandler, IOleWindow, IObjectWithSite> {
+    HRESULT STDMETHODCALLTYPE Initialize(IShellItem* item, DWORD) noexcept final try {
+        if (!item) return E_POINTER;
+        if (!path_.empty()) return HRESULT_FROM_WIN32(ERROR_ALREADY_INITIALIZED);
+        wil::unique_cotaskmem_string name;
+        // Virtual folders (This PC, libraries) have no file system path and are not previewed.
+        RETURN_IF_FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, name.put()));
+        path_ = name.get();
+        logf("Initialize: folder");
+        return S_OK;
+    } CATCH_RETURN()
+protected:
+    [[nodiscard]] bool loaded() const noexcept { return !path_.empty(); }
+    Result<PreviewPage> page(UINT side, const Viewport& view, size_t at) {
+        auto registry = HandlerRegistry::configured();
+        if (!registry) return std::unexpected(registry.error());
+        if (!registry->folders) return fail("Folder previews are disabled in config.json", E_ACCESSDENIED);
+        return folderPage(path_, registry->language, side, view, at);
+    }
+    void release() noexcept { path_.clear(); }
+private:
+    std::wstring path_;
+};
+
+template<class Source>
+struct PreviewWindow : Source {
     static constexpr UINT_PTR resizeTimer = 2;
     static constexpr int gutter = 18;   // width of the scroll-bar hit area, in displayed pixels
     HWND parent{}, child{};
@@ -139,14 +177,21 @@ struct Preview final : Provider<IPreviewHandler, IOleWindow, IObjectWithSite> {
     std::optional<Bitmap> image;
     size_t first{}, visible{}, total{};   // scroll state reported by the handler (`total == 0`: not scrollable)
     UINT side{};                          // side the current bitmap was rendered for
+    Viewport shown;                       // pane size and DPI the current bitmap was rendered for
     int wheel{};                          // wheel delta not yet converted into rows
     bool dragging{};
-    ~Preview() noexcept override { Unload(); }
+    ~PreviewWindow() noexcept override { Unload(); }
 
-    // Pages are square and drawn 1:1, so the window's shorter side decides the resolution.
+    // Pages of the handlers that do not use the pane's rectangle are squares, so the shorter side decides the resolution.
     [[nodiscard]] UINT wanted() const noexcept {
         const LONG width = std::max<LONG>(rect.right - rect.left, 0), height = std::max<LONG>(rect.bottom - rect.top, 0);
         return static_cast<UINT>(std::clamp<LONG>(std::min(width, height), 320, 2048));
+    }
+    // The other handlers draw one page that fills the pane, at the pane's DPI so the type keeps its physical size.
+    [[nodiscard]] Viewport view() const noexcept {
+        const auto dpi = parent ? GetDpiForWindow(parent) : 0;
+        return {static_cast<UINT>(std::max<LONG>(rect.right - rect.left, 0)),
+                static_cast<UINT>(std::max<LONG>(rect.bottom - rect.top, 0)), dpi ? dpi : 96};
     }
     [[nodiscard]] bool scrollable() const noexcept { return total > visible && visible > 0; }
     [[nodiscard]] RECT destination(const RECT& client) const noexcept {
@@ -161,11 +206,12 @@ struct Preview final : Provider<IPreviewHandler, IOleWindow, IObjectWithSite> {
         return std::clamp(static_cast<int>(double(length) * double(visible) / double(total)), std::min(24, length), length);
     }
     HRESULT render(size_t at) {
-        RETURN_IF_FAILED(ensureDocument());
         const auto target = wanted();
-        auto page = doc->handler->render_preview_page(*doc, target, at);
+        const auto now = view();
+        auto page = this->page(target, now, at);
         if (!page) { log(page.error().message.c_str()); return page.error().hr; }
         side = target;
+        shown = now;
         first = page->first;
         visible = page->visible;
         total = page->total;
@@ -174,7 +220,7 @@ struct Preview final : Provider<IPreviewHandler, IOleWindow, IObjectWithSite> {
     }
     // A failed re-render keeps the page that is already on screen.
     void scrollTo(size_t at) noexcept try {
-        if (!scrollable() || !doc) return;
+        if (!scrollable() || !this->loaded()) return;
         const auto before = first;
         if (FAILED(render(at))) return;
         if (child && first != before) InvalidateRect(child, nullptr, FALSE);
@@ -220,8 +266,8 @@ struct Preview final : Provider<IPreviewHandler, IOleWindow, IObjectWithSite> {
         const int thumb = thumbLength(length), travel = length - thumb;
         const int top = area.top + margin + static_cast<int>(double(travel) * double(first) / double(total - visible));
         const RECT track{area.right - margin - width, area.top + margin, area.right - margin, area.bottom - margin};
-        fill(dc, track, light ? RGB(0xd5, 0xdc, 0xe6) : RGB(0x2c, 0x38, 0x4a));
-        fill(dc, {track.left, top, track.right, top + thumb}, light ? RGB(0x8a, 0x97, 0xab) : RGB(0x7c, 0x8b, 0xa3));
+        fill(dc, track, light ? RGB(0xea, 0xee, 0xf2) : RGB(0x2c, 0x38, 0x4a));
+        fill(dc, {track.left, top, track.right, top + thumb}, light ? RGB(0xaf, 0xb8, 0xc1) : RGB(0x7c, 0x8b, 0xa3));
     }
     // Draws the page and, when there is more to see, the scroll bar. Used by WM_PAINT and WM_PRINTCLIENT.
     void draw(HDC dc, const RECT& r) const noexcept {
@@ -231,7 +277,7 @@ struct Preview final : Provider<IPreviewHandler, IOleWindow, IObjectWithSite> {
         HGDIOBJ previous = canvas ? SelectObject(memory.get(), canvas.get()) : nullptr;
         HDC target = canvas ? memory.get() : dc;
         // Explorer's own pane is not white in the dark theme, so the bands around a square page must not be either.
-        fill(target, r, lightTheme() ? GetSysColor(COLOR_WINDOW) : RGB(0x20, 0x20, 0x20));
+        fill(target, r, lightTheme() ? RGB(0xff, 0xff, 0xff) : RGB(0x20, 0x20, 0x20));
         if (image) {
             const auto area = destination(r);
             if (wil::unique_hdc src{CreateCompatibleDC(dc)}) {
@@ -257,7 +303,7 @@ struct Preview final : Provider<IPreviewHandler, IOleWindow, IObjectWithSite> {
         EndPaint(hwnd, &ps);
     }
     static LRESULT CALLBACK event(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) noexcept try {
-        auto self = reinterpret_cast<Preview*>(data);
+        auto self = reinterpret_cast<PreviewWindow*>(data);
         switch (msg) {
         case WM_NCDESTROY:
             RemoveWindowSubclass(hwnd, event, 1);
@@ -330,7 +376,7 @@ struct Preview final : Provider<IPreviewHandler, IOleWindow, IObjectWithSite> {
         case WM_TIMER:
             if (w == resizeTimer) {
                 KillTimer(hwnd, resizeTimer);
-                if (self->doc && self->image) {
+                if (self->loaded() && self->image) {
                     if (SUCCEEDED(self->render(self->first))) InvalidateRect(hwnd, nullptr, FALSE);
                 }
                 return 0;
@@ -366,8 +412,9 @@ struct Preview final : Provider<IPreviewHandler, IOleWindow, IObjectWithSite> {
             RETURN_IF_WIN32_BOOL_FALSE(MoveWindow(child, rect.left, rect.top,
                 rect.right-rect.left, rect.bottom-rect.top, TRUE));
             // While the pane is being dragged the old page is just scaled; it is redrawn once the size settles.
-            const auto now = wanted();
-            if (image && (now > side + side / 8 || now + side / 8 < side)) SetTimer(child, resizeTimer, 150, nullptr);
+            const auto now = view();
+            if (image && (now.width != shown.width || now.height != shown.height || now.dpi != shown.dpi))
+                SetTimer(child, resizeTimer, 150, nullptr);
         }
         return S_OK;
     } CATCH_RETURN()
@@ -407,9 +454,10 @@ struct Preview final : Provider<IPreviewHandler, IOleWindow, IObjectWithSite> {
         image.reset();
         first = visible = total = 0;
         side = 0;
+        shown = {};
         wheel = 0;
         dragging = false;
-        reset();
+        this->release();
         return result;
     } CATCH_RETURN()
     HRESULT STDMETHODCALLTYPE SetFocus() noexcept override {
@@ -451,6 +499,8 @@ template<class T> HRESULT create(REFIID iid, void** out) {
     auto cleanup = wil::scope_exit([&] { p->Release(); });
     return p->QueryInterface(iid, out);
 }
+struct Preview final : PreviewWindow<StreamSource> {};
+struct FolderPreview final : PreviewWindow<FolderSource> {};
 template<class T>
 struct Factory final : Object<IClassFactory> {
     HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown* outer, REFIID iid, void** out) noexcept override try {
@@ -472,6 +522,7 @@ extern "C" HRESULT __stdcall EveGetClassObject(REFCLSID id, REFIID iid, void** o
     *out = nullptr;
     if (id == __uuidof(Thumbnail)) return create<Factory<Thumbnail>>(iid, out);
     if (id == __uuidof(Preview)) return create<Factory<Preview>>(iid, out);
+    if (id == __uuidof(FolderPreview)) return create<Factory<FolderPreview>>(iid, out);
     if (id == __uuidof(PropertyStore)) return create<Factory<PropertyStore>>(iid, out);
     return CLASS_E_CLASSNOTAVAILABLE;
 } CATCH_RETURN()

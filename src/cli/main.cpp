@@ -1,4 +1,5 @@
 #include "graphics.h"
+#include "folder_page.h"
 #include <atomic>
 #include <fcntl.h>
 #include <filesystem>
@@ -55,8 +56,9 @@ int help(Language ui, int code) {
     row(L"list-handlers [--json]", L"List eligible and excluded extensions");
     row(L"info <file>", L"Show file properties");
     row(L"thumb <file> <out.png> [1-2048]", L"Export a thumbnail");
-    row(L"preview <file> <out.png> [1-2048] [--first N]", L"Export the preview pane image");
+    row(L"preview <file|folder> <out.png> [1-2048]", L"Export the preview pane image");
     row(L"    --first N", L"Start the preview at row N");
+    row(L"    --view WxH [--dpi N]", L"Draw the page for a pane of that size");
     row(L"icons <folder>", L"Write the file-type icons");
     return code;
 }
@@ -121,8 +123,8 @@ void list(const HandlerRegistry& registry, bool json, bool status) {
     const auto& blocked = HandlerRegistry::kWindowsNativeBlocklist;
     const auto reserved = HandlerRegistry::reserved();
     if (json) {
-        const nlohmann::json result{{"handlers", handlers}, {"blocked", blocked},
-                                    {"disabled", disabled}, {"reserved", reserved}};
+        const nlohmann::json result{{"handlers", handlers}, {"blocked", blocked}, {"disabled", disabled},
+                                    {"reserved", reserved}, {"folders", registry.folders}};
         std::wcout << wide(result.dump()) << L'\n';
         return;
     }
@@ -172,24 +174,70 @@ int run(int argc, wchar_t** argv, Language& ui) {
         return 0;
     }
     const bool preview = command == L"preview";
-    // `preview <file> <out.png> [size] --first N` renders the page of a scrollable preview that starts at row N.
+    // Trailing options of `preview`: `--first N` starts a scrollable preview at row N, `--view WxH` draws the page for a
+    // pane of that size (pages that use the whole pane fill it), `--dpi N` gives that pane's DPI.
     std::optional<size_t> firstRow;
-    if (preview && argc >= 6 && std::wstring_view(argv[argc - 2]) == L"--first") {
+    Viewport view;
+    while (preview && argc >= 6) {
+        const std::wstring_view option = argv[argc - 2];
         wchar_t* stop{};
-        const auto row = wcstoull(argv[argc - 1], &stop, 10);
-        if (!*argv[argc - 1] || *stop) return error(ui, {E_INVALIDARG, "Expected a row number after --first"});
-        firstRow = static_cast<size_t>(row);
+        if (option == L"--first") {
+            const auto row = wcstoull(argv[argc - 1], &stop, 10);
+            if (!*argv[argc - 1] || *stop) return error(ui, {E_INVALIDARG, "Expected a row number after --first"});
+            firstRow = static_cast<size_t>(row);
+        } else if (option == L"--view") {
+            const auto width = wcstoul(argv[argc - 1], &stop, 10);
+            const auto height = *stop == L'x' ? wcstoul(stop + 1, &stop, 10) : 0;
+            if (!width || !height || *stop || width > maxSide || height > maxSide)
+                return error(ui, {E_INVALIDARG, "Expected a pane size like 800x600 after --view"});
+            view.width = width;
+            view.height = height;
+        } else if (option == L"--dpi") {
+            const auto dpi = wcstoul(argv[argc - 1], &stop, 10);
+            if (!*argv[argc - 1] || *stop || dpi < 48 || dpi > 480)
+                return error(ui, {E_INVALIDARG, "Expected a DPI between 48 and 480 after --dpi"});
+            view.dpi = dpi;
+        } else {
+            break;
+        }
         argc -= 2;
     }
     if (command == L"icons" && argc == 3) return writeIcons(*registry, argv[2], ui);
     if (!((command == L"info" && argc == 3) || ((command == L"thumb" || preview) && (argc == 4 || argc == 5))))
         return help(ui, 2);
+    const auto output = [&](const PreviewPage& page) {
+        writePng(page.bitmap, argv[3]);
+        if (page.total)
+            std::wcout << ui.text(L"Visible rows") << L": " << page.first + 1 << L'-' << page.first + page.visible
+                       << L" / " << page.total << L'\n';
+    };
+    const auto pngSize = [&]() -> std::optional<unsigned long> {
+        wchar_t* stop{};
+        const auto size = argc == 5 ? wcstoul(argv[4], &stop, 10) : (preview ? 1024ul : 256ul);
+        if (!size || size > maxSide || (argc == 5 && *stop) || HandlerRegistry::extensionOf(argv[3]) != ".png")
+            return std::nullopt;
+        return size;
+    };
+    // A folder has no handler and no thumbnail: its preview is a listing of what it contains.
+    if (preview) {
+        const auto attributes = GetFileAttributesW(argv[2]);
+        if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            if (!registry->folders) return error(ui, {E_ACCESSDENIED, "Folder previews are disabled in config.json"});
+            const auto size = pngSize();
+            if (!size) return error(ui, {E_INVALIDARG, "Expected PNG output and a size between 1 and 2048"});
+            auto page = folderPage(argv[2], ui, *size, view, firstRow.value_or(0));
+            if (!page) return error(ui, page.error());
+            output(*page);
+            return 0;
+        }
+    }
     auto ext = HandlerRegistry::extensionOf(argv[2]);
     if (!registry->lookup(ext)) return error(ui, {E_INVALIDARG, "Unsupported, blocked or disabled extension"});
     auto input = IByteStream::fromFile(argv[2]);
     if (!input) return error(ui, input.error());
     auto doc = registry->open(ext, std::move(*input));
     if (!doc) return error(ui, doc.error());
+    doc->view = view;
     if (command == L"info") {
         auto p = doc->handler->read_properties(*doc);
         if (!p) return error(ui, p.error());
@@ -207,20 +255,15 @@ int run(int argc, wchar_t** argv, Language& ui) {
         for (const auto& [key, value] : p->details) std::wcout << ui.text(key) << L": " << value << L'\n';
         return 0;
     }
-    wchar_t* end{};
-    const auto size = argc == 5 ? wcstoul(argv[4], &end, 10) : (preview ? 1024ul : 256ul);
-    if (!size || size > maxSide || (end && *end) || HandlerRegistry::extensionOf(argv[3]) != ".png")
-        return error(ui, {E_INVALIDARG, "Expected PNG output and a size between 1 and 2048"});
-    if (preview && firstRow) {
-        auto page = doc->handler->render_preview_page(*doc, size, *firstRow);
+    const auto size = pngSize();
+    if (!size) return error(ui, {E_INVALIDARG, "Expected PNG output and a size between 1 and 2048"});
+    if (preview && (firstRow || view.width)) {
+        auto page = doc->handler->render_preview_page(*doc, *size, firstRow.value_or(0));
         if (!page) return error(ui, page.error());
-        writePng(page->bitmap, argv[3]);
-        if (page->total)
-            std::wcout << ui.text(L"Visible rows") << L": " << page->first + 1 << L'-' << page->first + page->visible
-                       << L" / " << page->total << L'\n';
+        output(*page);
         return 0;
     }
-    auto bitmap = preview ? doc->handler->render_preview(*doc, size) : doc->handler->render_thumbnail(*doc, size);
+    auto bitmap = preview ? doc->handler->render_preview(*doc, *size) : doc->handler->render_thumbnail(*doc, *size);
     if (!bitmap) return error(ui, bitmap.error());
     writePng(*bitmap, argv[3]);
     return 0;

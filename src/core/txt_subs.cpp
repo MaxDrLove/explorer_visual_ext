@@ -506,7 +506,7 @@ void subsDetails(const Document& doc, const Subs& subs, Properties& properties) 
 
 Result<PreviewPage> subsPage(const Document& doc, const Model& model, const Subs& subs, UINT side, size_t first,
                              bool preview) {
-    Sheet sheet(side, preview, doc.language);
+    Sheet sheet(pageOf(doc, side, preview), preview, doc.language);
     const float edge = sheet.edge, step = sheet.step, margin = sheet.margin, font = sheet.font;
     const float advance = font * .55f;
     float top = margin;
@@ -516,7 +516,7 @@ Result<PreviewPage> subsPage(const Document& doc, const Model& model, const Subs
         if (model.truncated) headline += L" | " + std::wstring(doc.language.text(L"First 2 MiB shown"));
         top = sheet.banner(headline) + margin * .6f;
     }
-    const float bottom = preview ? edge : edge - step;
+    const float bottom = preview ? sheet.height : sheet.height - step;
     const size_t total = subs.cues.size(), capacity = sheet.rows(top, bottom, preview);
     first = preview ? std::min(first, total > capacity ? total - capacity : 0) : 0;
     const size_t count = std::min(capacity, total - first);

@@ -4,7 +4,7 @@ param()
 
 $kWindowsNativeBlocklist = @(
     '.jpg','.jpeg','.png','.bmp','.dib','.gif','.tif','.tiff','.webp','.jxr','.wdp','.hdp',
-    '.txt','.rtf','.pdf','.xps','.oxps','.html','.htm','.mht','.mhtml','.xml','.ini','.log',
+    '.txt','.rtf','.pdf','.xps','.oxps','.mht','.mhtml','.xml','.ini','.log',
     '.ttf','.otf','.ttc','.fon'
 )
 $data = & (Join-Path $dist 'eve-cli.exe') list-handlers --json
@@ -25,9 +25,9 @@ foreach ($handler in $handlers) {
         }
     }
 }
-if (Test-Path -LiteralPath $previewList) {
-    $old = (Get-Item -LiteralPath $previewList).GetValue($previewId)
-    if ($null -ne $old -and $old -ne $previewLabel) { throw (Get-Message 'A different preview handler owns the CLSID.') }
+foreach ($entry in $previewEntries) {
+    $old = Get-PreviewEntry $entry
+    if ($null -ne $old -and $old -ne $entry.Label) { throw (Get-Message 'A different preview handler owns the CLSID.') }
 }
 $action = (Get-Message 'Register {0} and stop the preview hosts that loaded it') -f $dll
 if ($PSCmdlet.ShouldProcess('HKCU\Software\Classes', $action)) {
@@ -36,10 +36,13 @@ if ($PSCmdlet.ShouldProcess('HKCU\Software\Classes', $action)) {
     & (Join-Path $dist 'eve-cli.exe') icons $icons | Out-Null
     if ($LASTEXITCODE) { throw (Get-Message 'Cannot generate the file-type icons.') }
     $stopped = Invoke-ShellRegistration $true
-    # The Preview pane only hosts handlers that are listed here; without the entry Explorer shows the thumbnail instead.
+    # Without its entry in the list Explorer shows the thumbnail instead of the preview.
     if ($PSCmdlet.ShouldProcess($previewList, (Get-Message 'Add per-user preview list entry'))) {
-        if (!(Test-Path -LiteralPath $previewList)) { New-Item -Path $previewList | Out-Null }
-        New-ItemProperty -LiteralPath $previewList -Name $previewId -PropertyType String -Value $previewLabel -Force | Out-Null
+        foreach ($entry in $previewEntries) {
+            # "folders": false in config.json keeps the folder preview out of the list (the DLL drops its keys).
+            if ($entry.Id -eq $folderId -and $manifest.folders -eq $false) { Remove-PreviewEntry $entry }
+            else { Add-PreviewEntry $entry }
+        }
     }
     Update-Shell
     # Explorer keeps the preview host window it made for each folder window and does not replace it when that host dies.

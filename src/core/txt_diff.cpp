@@ -369,7 +369,7 @@ void diffDetails(const Document& doc, const Diff& diff, Properties& properties) 
 
 Result<PreviewPage> diffPage(const Document& doc, const Model& model, const Diff& diff, UINT side, size_t first,
                              bool preview) {
-    Sheet sheet(side, preview, doc.language);
+    Sheet sheet(pageOf(doc, side, preview), preview, doc.language);
     const float edge = sheet.edge, step = sheet.step, margin = sheet.margin, font = sheet.font;
     const float advance = font * .55f;
     const bool light = sheet.light;
@@ -393,7 +393,7 @@ Result<PreviewPage> diffPage(const Document& doc, const Model& model, const Diff
         if (model.truncated) put(std::wstring(doc.language.text(L"First 2 MiB shown")), Typesetter::faint);
         top = sheet.head + margin * .6f;
     }
-    const float bottom = preview ? edge : edge - step;
+    const float bottom = preview ? sheet.height : sheet.height - step;
     const size_t total = diff.rows.size(), capacity = sheet.rows(top, bottom, preview);
     std::vector<size_t> picked;
     if (preview) {
