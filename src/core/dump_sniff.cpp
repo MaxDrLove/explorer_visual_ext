@@ -12,7 +12,7 @@ enum class Id : size_t {
     sqlite, exe, dll, dos, elf, elfObject, elfCore, macho, javaClass, wasm,
     wav, avi, mp3, mp4, mp4Audio, quicktime, ogg, flac, matroska, webm, asf, midi,
     ole, leveldb, plist, pcap, gitPack, hdf5, numpy, parquet,
-    lnk, registry, minidump, truetype, opentype, woff, woff2,
+    lnk, registry, minidump, truetype, opentype, eot, woff, woff2,
     count
 };
 // One row per Id, in the same order. Names that other handlers already use (PNG image, ZIP archive, Parquet file...)
@@ -83,6 +83,7 @@ constexpr Kind table[]{
     {L"Windows minidump", ".dmp", false},
     {L"TrueType font", ".ttf", false},
     {L"OpenType font", ".otf", false},
+    {L"Embedded OpenType font", ".eot", false},
     {L"WOFF font", ".woff", false},
     {L"WOFF2 font", ".woff2", false},
 };
@@ -295,6 +296,9 @@ const Kind* sniff(Bytes head, uint64_t size, Bytes tail) noexcept {
     if ((has(s, 0, "\x00\x01\x00\x00"sv) || has(s, 0, "true"sv)) && sfntHeader(s)) return kindOf(Id::truetype);
     if (has(s, 0, "OTTO"sv) && sfntHeader(s)) return kindOf(Id::opentype);
     if (has(s, 0, "ttcf"sv) && (be32(s, 4) == 0x00010000 || be32(s, 4) == 0x00020000)) return kindOf(Id::truetype);
+    // Embedded OpenType: a header whose version is one of the three that exist and whose magic number 0x504C sits at 34.
+    if (has(s, 34, "LP"sv) && (le32(s, 8) == 0x00010000 || le32(s, 8) == 0x00020001 || le32(s, 8) == 0x00020002))
+        return kindOf(Id::eot);
     if (has(s, 0, "wOFF"sv) && (has(s, 4, "\x00\x01\x00\x00"sv) || has(s, 4, "OTTO"sv) || has(s, 4, "true"sv)))
         return kindOf(Id::woff);
     if (has(s, 0, "wOF2"sv)) return kindOf(Id::woff2);

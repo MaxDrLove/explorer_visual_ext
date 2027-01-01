@@ -87,6 +87,14 @@ void attachViewer(const Document& doc, Profile& profile, Bytes head) {
     profile.card = inner(doc.extension, false);
 }
 
+// What the format inspectors make of binary content. A program inside a .bin is found by what it holds, not by its name.
+std::optional<binfo::Report> inspected(const Document& doc, uint64_t size, Bytes head) {
+    if (doc.stream) return binfo::inspect(*doc.stream, size, head, doc.language);
+    auto memory = IByteStream::fromMemory(doc.data);
+    if (!memory) return std::nullopt;
+    return binfo::inspect(**memory, size, head, doc.language);
+}
+
 // What the handler knows about the file, worked out once per document and kept in its cache.
 Result<std::shared_ptr<const Profile>> profileOf(const Document& doc) {
     static std::mutex building;
@@ -116,7 +124,12 @@ Result<std::shared_ptr<const Profile>> profileOf(const Document& doc) {
     profile->kind = sniff(head, profile->size, tail);
     if (!profile->kind) profile->text = classifyText(head, profile->size <= head.size());
     profile->stats = measure(head);
-    if (profile->text.text()) attachViewer(doc, *profile, head);
+    if (profile->text.text()) {
+        attachViewer(doc, *profile, head);
+    } else if (profile->size) {
+        profile->report = inspected(doc, profile->size, head);
+        (void)reportOf(*profile);   // lists the report's rows now, once, rather than on the first page
+    }
     doc.cache = profile;
     return std::shared_ptr<const Profile>(std::move(profile));
 }
@@ -154,6 +167,7 @@ std::wstring sizeLine(uint64_t size, const Language& language) {
 }
 
 std::wstring typeName(const Profile& profile, const Language& language) {
+    if (const auto* report = reportOf(profile); report && !report->kind.empty()) return report->kind;
     if (profile.kind) return std::wstring(language.text(profile.kind->name));
     if (profile.text.text()) return std::wstring(language.text(flavorName(profile.text.flavor)));
     return std::wstring(language.text(L"Binary data"));
@@ -171,6 +185,10 @@ void describe(const Document& doc, const Profile& profile, Properties& p) {
     add(L"Size", sizeLine(profile.size, language));
     if (profile.text.text() && !p.encoding.empty()) add(L"Encoding", p.encoding);
     if (!profile.size) return;
+    // What the inspectors found comes as it is: their labels and values are translated and formatted already.
+    if (const auto* report = reportOf(profile))
+        for (const auto& block : report->blocks)
+            for (const auto& field : block.fields) details.emplace_back(field.label, field.value);
     add(sampled ? L"Entropy (first 64 KiB)" : L"Entropy",
         std::format(L"{} {}", decimalText(profile.stats.entropy, 2, language), language.text(L"bits/byte")));
     add(L"Printable characters", percentText(profile.stats.printable, language));
@@ -181,6 +199,8 @@ Properties binaryProperties(const Document& doc, const Profile& profile) {
     Properties p;
     if (!profile.size) {
         p.comment = language.text(L"Empty");
+    } else if (reportOf(profile)) {
+        p.comment = std::format(L"{} | {}", typeName(profile, language), sizeText(profile.size, language));
     } else {
         p.comment = std::format(L"{} | {} | {} {}", typeName(profile, language), sizeText(profile.size, language),
                                 language.text(L"Entropy"), decimalText(profile.stats.entropy, 1, language));
@@ -192,7 +212,8 @@ Properties binaryProperties(const Document& doc, const Profile& profile) {
 class DataDumpHandler final : public IFormatHandler {
     std::string_view name() const noexcept override { return "DataDumpHandler"; }
     std::span<const std::string_view> extensions() const noexcept override {
-        static constexpr std::string_view list[]{".dat", ".bin"};
+        static constexpr std::string_view list[]{".dat", ".bin", ".exe", ".dll", ".sys", ".ocx",
+                                                 ".scr", ".cpl", ".efi", ".drv", ".eot", ".eot_"};
         return list;
     }
     // Anything can be dumped, down to a single byte; what the file holds decides how it is shown.

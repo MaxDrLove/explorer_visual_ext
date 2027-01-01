@@ -1,10 +1,11 @@
 #pragma once
-#include "core.h"
-#include <optional>
+#include "binary_info.h"
 
-// DataDumpHandler (.dat, .bin): data of unknown shape. Text is shown by the code viewer, anything else as a tidy
-// hex dump with the format detected from its magic numbers and the entropy of its first bytes. Everything here works
-// on a bounded head sample (the registry's 64 KiB prefix) plus the few rows on screen, so files of any size are fine.
+// DataDumpHandler (.dat, .bin, programs, libraries, drivers and Embedded OpenType fonts): data of unknown shape. Text
+// is shown by the code viewer, anything else as a tidy hex dump with the format detected from its magic numbers and
+// the entropy of its first bytes; when binfo::inspect knows the content, its report is shown above the bytes. Everything
+// here works on a bounded head sample (the registry's 64 KiB prefix) plus the few rows on screen, so files of any size
+// are fine.
 namespace eve::dump {
 inline constexpr size_t sampleSize = 64 * 1024;
 
@@ -15,7 +16,8 @@ struct Kind {
     bool image;                   // WIC may be able to decode it, so the thumbnail can show the picture
 };
 // The format `head` (the first bytes of the file) starts with, or nullptr. `size` is the length of the whole file and
-// `tail` its last bytes, which the few formats that keep a signature at their end need.
+// `tail` its last bytes, which the few formats that keep a signature at their end need; a file no longer than `head`
+// is its own tail.
 [[nodiscard]] const Kind* sniff(Bytes head, uint64_t size, Bytes tail = {}) noexcept;
 [[nodiscard]] std::span<const Kind> kinds() noexcept;
 
@@ -77,6 +79,7 @@ struct Layout {
     float width, height;
     float bandHeight, headHeight, bodyTop;      // summary band, column header row, first body row
     size_t capacity;                            // rows that fit below the header
+    size_t reportCapacity;                      // rows that fit below the band when a report is shown (no fixed header)
     [[nodiscard]] size_t hexCells() const noexcept { return 3 * perRow + perRow / group - 2; }
     [[nodiscard]] float xOffset() const noexcept { return margin; }
     [[nodiscard]] float xHex() const noexcept { return margin + static_cast<float>(digits + 2) * advance; }
@@ -88,6 +91,7 @@ inline constexpr float consolasRatio = 1126.f / 2048.f;
 [[nodiscard]] Layout layoutOf(Viewport page, uint64_t size, float ratio = consolasRatio) noexcept;
 
 // ---- What the handler knows about one file ----------------------------------------------------------------------
+struct ReportPlan;   // the rows of a report and the column widths of its tables, see dump_draw.h
 struct Profile {
     uint64_t size{};
     const Kind* kind{};                   // signature found in the first bytes
@@ -95,8 +99,27 @@ struct Profile {
     Stats stats;
     std::shared_ptr<Document> viewer;     // text: what the code viewer is given (table flavors get a .csv/.tsv name)
     std::shared_ptr<Document> card;       // text: the same content under the original name, for thumbnails
-    std::shared_ptr<Document> delegate;   // archives and the like: the document of the handler that knows the format
+    std::optional<binfo::Report> report;  // what the inspectors found in a binary file (programs, Embedded OpenType)
+    // Listed from `report` the first time it is needed and kept with it, so that scrolling a report of tens of
+    // thousands of rows costs no more than drawing the rows on screen.
+    mutable std::shared_ptr<ReportPlan> plan;
 };
+
+// ---- A report above the bytes -----------------------------------------------------------------------------------
+// The report and the hex dump are one scrolling sequence of rows of the same height: the report's rows, a blank row,
+// the "Hex dump" title, the column titles, then the bytes. A report that has nothing to draw is ignored.
+enum class RowKind : uint8_t { spacer, title, field, head, cells, more };
+struct ReportRow {
+    RowKind kind;
+    uint32_t block, item;   // the block the row belongs to and, for fields and table rows, the index within it
+};
+inline constexpr size_t hexIntroRows = 3;   // blank row, "Hex dump" title, column titles
+// The report of `profile` when it has something to draw, else nullptr.
+[[nodiscard]] const binfo::Report* reportOf(const Profile& profile);
+// The rows of the report itself (titles, fields, table header and rows, "more" rows, blanks between blocks). A block
+// lists at most 50,000 fields and 50,000 table rows, a report 250,000 rows or so; what is left out is counted in its
+// "more" row.
+[[nodiscard]] std::vector<ReportRow> reportRows(const binfo::Report& report);
 // Drawing. `first` is a row index; the returned page carries the clamped `first` and the visible/total row counts.
 [[nodiscard]] Result<PreviewPage> hexPage(const Document& doc, const Profile& profile, Viewport page, size_t first);
 [[nodiscard]] Result<Bitmap> hexCard(const Document& doc, const Profile& profile, UINT side);

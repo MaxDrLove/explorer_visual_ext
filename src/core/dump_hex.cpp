@@ -1,9 +1,11 @@
-#include "dump.h"
+#include "dump_draw.h"
 #include "tools.h"
 #include "typesetter.h"
 #include <cmath>
 
 namespace eve::dump {
+using namespace draw;
+
 // ---- Numbers as text ----------------------------------------------------------------------------------------------
 std::wstring groupedNumber(uint64_t value, const Language& language) {
     const auto digits = std::to_wstring(value);
@@ -107,166 +109,11 @@ Layout layoutOf(Viewport page, uint64_t size, float ratio) noexcept {
     l.headHeight = std::round(l.step * 1.3f);
     l.bodyTop = l.bandHeight + l.headHeight;
     l.capacity = static_cast<size_t>(std::max(1.f, std::floor((l.height - l.bodyTop) / l.step)));
+    l.reportCapacity = static_cast<size_t>(std::max(1.f, std::floor((l.height - l.bandHeight) / l.step)));
     return l;
 }
 
 namespace {
-// ---- Colours ------------------------------------------------------------------------------------------------------
-UINT mix(UINT from, UINT to, float amount) noexcept {
-    UINT out = 0;
-    for (unsigned shift = 0; shift < 24; shift += 8) {
-        const float a = static_cast<float>((from >> shift) & 0xff), b = static_cast<float>((to >> shift) & 0xff);
-        out |= static_cast<UINT>(std::lround(a + (b - a) * amount)) << shift;
-    }
-    return out;
-}
-
-struct Colors {
-    UINT page, panel, rule, text, muted, faint, accent, warning, control, zero, stripe, chip, chipLine;
-    [[nodiscard]] UINT of(Ink ink) const noexcept {
-        switch (ink) {
-        case Ink::zero: return zero;
-        case Ink::text: return text;
-        case Ink::control: return control;
-        case Ink::high: return accent;
-        }
-        return text;
-    }
-};
-Colors colorsOf(bool light) noexcept {
-    Colors c{};
-    if (light) {
-        c = {.page = 0xffffff, .panel = 0xf6f8fa, .rule = 0xd0d7de, .text = 0x24292f, .muted = 0x57606a,
-             .faint = 0x8c959f, .accent = 0x0969da, .warning = 0x9a6700, .control = 0xbc4c00};
-    } else {
-        c = {.page = 0x0d1117, .panel = 0x161b22, .rule = 0x30363d, .text = 0xe6edf3, .muted = 0x8b949e,
-             .faint = 0x6e7681, .accent = 0x58a6ff, .warning = 0xd29922, .control = 0xdb6d28};
-    }
-    c.zero = mix(c.faint, c.page, .4f);
-    c.stripe = mix(c.page, c.panel, .6f);
-    c.chip = mix(c.panel, c.accent, .12f);
-    c.chipLine = mix(c.panel, c.accent, .4f);
-    return c;
-}
-
-// ---- DirectWrite --------------------------------------------------------------------------------------------------
-std::wstring monoFamily(IDWriteFactory& factory) {
-    wil::com_ptr<IDWriteFontCollection> fonts;
-    if (SUCCEEDED(factory.GetSystemFontCollection(fonts.put(), FALSE))) {
-        for (const auto* name : {L"Consolas", L"Cascadia Mono", L"Lucida Console"}) {
-            UINT32 index{};
-            BOOL exists{};
-            if (SUCCEEDED(fonts->FindFamilyName(name, &index, &exists)) && exists) return name;
-        }
-    }
-    return L"Courier New";
-}
-
-// The monospace face of the dump and its measures in em, taken from a probe so that a substitute font still lines up.
-struct Fonts {
-    wil::com_ptr<IDWriteFactory> factory;
-    std::wstring mono;
-    float ratio{consolasRatio}, lineEm{1.17f}, baselineEm{.93f};
-};
-Fonts probeFonts() {
-    Fonts fonts;
-    THROW_IF_FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
-                                        reinterpret_cast<IUnknown**>(fonts.factory.put())));
-    fonts.mono = monoFamily(*fonts.factory);
-    constexpr float size = 100.f;
-    constexpr std::wstring_view sample = L"0000000000000000";
-    wil::com_ptr<IDWriteTextFormat> format;
-    THROW_IF_FAILED(fonts.factory->CreateTextFormat(fonts.mono.c_str(), nullptr, DWRITE_FONT_WEIGHT_NORMAL,
-        DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"en-us", format.put()));
-    wil::com_ptr<IDWriteTextLayout> layout;
-    THROW_IF_FAILED(fonts.factory->CreateTextLayout(sample.data(), static_cast<UINT32>(sample.size()), format.get(),
-                                                    10000.f, 1000.f, layout.put()));
-    DWRITE_TEXT_METRICS metrics{};
-    THROW_IF_FAILED(layout->GetMetrics(&metrics));
-    DWRITE_LINE_METRICS line{};
-    UINT32 lines = 0;
-    THROW_IF_FAILED(layout->GetLineMetrics(&line, 1, &lines));
-    if (metrics.widthIncludingTrailingWhitespace > 0)
-        fonts.ratio = metrics.widthIncludingTrailingWhitespace / static_cast<float>(sample.size()) / size;
-    if (line.height > 0 && line.baseline > 0) {
-        fonts.lineEm = line.height / size;
-        fonts.baselineEm = line.baseline / size;
-    }
-    return fonts;
-}
-
-// Text drawing on a Canvas: UI text in Segoe UI (regular or semibold) and rows of monospace text with a fixed line
-// height, so that a block of rows is a single layout.
-class Pen {
-public:
-    enum Face { ui, strong, mono, faceCount };
-    Pen(Canvas& canvas, const Fonts& fonts, const Language& language, float font, float step)
-        : canvas_(canvas), factory_(fonts.factory) {
-        const auto locale = language.locale();
-        const auto make = [&](Face face, const wchar_t* family, DWRITE_FONT_WEIGHT weight) {
-            THROW_IF_FAILED(factory_->CreateTextFormat(family, nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL, font, locale.c_str(), formats_[face].put()));
-            THROW_IF_FAILED(formats_[face]->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP));
-        };
-        make(ui, L"Segoe UI", DWRITE_FONT_WEIGHT_NORMAL);
-        make(strong, L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD);
-        make(mono, fonts.mono.c_str(), DWRITE_FONT_WEIGHT_NORMAL);
-        for (const auto face : {ui, strong})
-            THROW_IF_FAILED(formats_[face]->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER));
-        const float baseline = fonts.baselineEm * font + (step - fonts.lineEm * font) / 2;
-        THROW_IF_FAILED(formats_[mono]->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, step, baseline));
-        THROW_IF_FAILED(factory_->CreateEllipsisTrimmingSign(formats_[ui].get(), ellipsis_.put()));
-        canvas_.target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-    }
-
-    [[nodiscard]] float width(Face face, std::wstring_view text) const {
-        if (text.empty()) return 0;
-        const auto layout = compose(face, text, 10000.f, 100.f);
-        DWRITE_TEXT_METRICS metrics{};
-        THROW_IF_FAILED(layout->GetMetrics(&metrics));
-        return metrics.widthIncludingTrailingWhitespace;
-    }
-    // One line of text, vertically centred in a row of `height`; anything wider than `limit` ends with an ellipsis.
-    void put(Face face, std::wstring_view text, float x, float y, float limit, float height, UINT rgb) {
-        if (text.empty() || limit <= 0) return;
-        const auto layout = compose(face, text, limit, height);
-        const DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
-        THROW_IF_FAILED(layout->SetTrimming(&trimming, ellipsis_.get()));
-        draw(layout.get(), x, y, rgb);
-    }
-    // Several rows of monospace text, one per line.
-    void block(std::wstring_view text, float x, float y, float width, float height, UINT rgb) {
-        if (text.empty()) return;
-        draw(compose(mono, text, width, height).get(), x, y, rgb);
-    }
-
-private:
-    wil::com_ptr<IDWriteTextLayout> compose(Face face, std::wstring_view text, float width, float height) const {
-        wil::com_ptr<IDWriteTextLayout> layout;
-        THROW_IF_FAILED(factory_->CreateTextLayout(text.data(), static_cast<UINT32>(text.size()),
-                                                   formats_[face].get(), width, height, layout.put()));
-        return layout;
-    }
-    void draw(IDWriteTextLayout* layout, float x, float y, UINT rgb) {
-        canvas_.brush->SetColor(D2D1::ColorF(rgb));
-        canvas_.target->DrawTextLayout({x, y}, layout, canvas_.brush.get());
-    }
-
-    Canvas& canvas_;
-    wil::com_ptr<IDWriteFactory> factory_;
-    wil::com_ptr<IDWriteTextFormat> formats_[faceCount];
-    wil::com_ptr<IDWriteInlineObject> ellipsis_;
-};
-
-void rounded(Canvas& canvas, D2D1_RECT_F rect, float radius, UINT fill, UINT line) {
-    canvas.brush->SetColor(D2D1::ColorF(fill));
-    canvas.target->FillRoundedRectangle(D2D1::RoundedRect(rect, radius, radius), canvas.brush.get());
-    if (line == fill) return;
-    canvas.brush->SetColor(D2D1::ColorF(line));
-    const D2D1_RECT_F inner{rect.left + .5f, rect.top + .5f, rect.right - .5f, rect.bottom - .5f};
-    canvas.target->DrawRoundedRectangle(D2D1::RoundedRect(inner, radius, radius), canvas.brush.get(), 1.f);
-}
-
 // ---- Text helpers -------------------------------------------------------------------------------------------------
 std::wstring labelled(const Language& language, std::wstring_view label, std::wstring_view value) {
     return std::format(L"{}{} {}", language.text(label), language.french() ? L"\u00a0:" : L":", value);
@@ -331,8 +178,6 @@ Layers layersOf(Bytes bytes, size_t rows, unsigned perRow, const Layout& l, uint
     }
     return layers;
 }
-
-float hairline(const Layout& l) noexcept { return std::max(1.f, std::floor(l.scale)); }
 }
 
 // ---- The page -----------------------------------------------------------------------------------------------------
@@ -361,11 +206,19 @@ private:
         const uint64_t size = profile.size;
         const auto headline = size < 1024 ? bytesLine(size, language) : sizeText(size, language);
         const auto aside = size < 1024 ? std::wstring() : std::format(L"({})", bytesLine(size, language));
-        const std::wstring name(profile.kind ? language.text(profile.kind->name) : language.text(L"Unknown format"));
-        const std::wstring full = profile.kind ? labelled(language, L"Detected", name) : name;
+        // A report names the format in more detail than the signature does.
+        const auto* report = reportOf(profile);
+        const bool reported = report && !report->kind.empty();
+        const bool known = reported || profile.kind;
+        const std::wstring name = reported ? report->kind
+                                  : profile.kind ? std::wstring(language.text(profile.kind->name))
+                                                 : std::wstring(language.text(L"Unknown format"));
+        const std::wstring full = known ? labelled(language, L"Detected", name) : name;
+        const std::wstring note = report && report->partial ? std::wstring(language.text(L"partial")) : std::wstring();
         const float gap = l.font, chipPad = std::round(l.font * .75f);
         const float headW = pen.width(Pen::strong, headline);
         const float asideW = aside.empty() ? 0 : pen.width(Pen::ui, aside) + l.font * .6f;
+        const float noteW = note.empty() ? 0 : pen.width(Pen::ui, note) + l.font * .6f;
         const float fullW = pen.width(Pen::ui, full) + 2 * chipPad, shortW = pen.width(Pen::ui, name) + 2 * chipPad;
         bool withAside = true;
         std::wstring_view chipText = full;
@@ -382,7 +235,9 @@ private:
         if (chipW < l.font * 3) return;
         const float top = y + 1, height = l.step - 2;
         const float x = right - chipW;
-        if (profile.kind) {
+        if (noteW > 0 && headW + (withAside ? asideW : 0) + gap + noteW + chipW <= room)
+            pen.put(Pen::ui, note, x - noteW, y, noteW, l.step, c.faint);
+        if (known) {
             rounded(canvas, {x, top, x + chipW, top + height}, height / 2, c.chip, c.chipLine);
             pen.put(Pen::ui, chipText, x + chipPad, top, chipW - 2 * chipPad, height, c.accent);
         } else {
@@ -431,73 +286,107 @@ private:
 };
 }
 
+namespace {
+// The column titles of the dump: the offset, the byte numbers and the decoded text. `textHeight` is the part of the row
+// above its rule that the words are centred in.
+void hexHead(Canvas& canvas, Pen& pen, const Colors& colors, const Layout& l, const Document& doc, float y, float height,
+             float textHeight) {
+    const float hair = hairline(l);
+    canvas.fill({0, y, l.width, y + height}, colors.panel);
+    canvas.fill({0, y + height - hair, l.width, y + height}, colors.rule);
+    const float gutterRight = std::round(l.xHex() - l.advance);
+    pen.put(Pen::ui, doc.language.text(L"Offset"), l.xOffset(), y, gutterRight - l.xOffset(), textHeight, colors.muted);
+    Buffer numbers(l.perRow);
+    for (unsigned i = 0; i < l.perRow; ++i) numbers[i] = static_cast<std::byte>(i);
+    pen.block(hexText(numbers, l.perRow), l.xHex(), y + (textHeight - l.step) / 2, l.xGlyph() - l.xHex(), l.step, colors.muted);
+    const auto decoded = std::wstring(doc.language.text(L"Decoded text"));
+    if (pen.width(Pen::ui, decoded) <= l.xEnd() - l.xGlyph())
+        pen.put(Pen::ui, decoded, l.xGlyph(), y, l.width - l.xGlyph(), textHeight, colors.muted);
+}
+
+// `count` rows of bytes, the first of them row `firstRow` of the file, from `top` down to the bottom of the page: zebra
+// rows, the tinted offset gutter, the rules between the three columns and the text itself.
+void hexRows(Canvas& canvas, Pen& pen, const Colors& colors, const Layout& l, Bytes bytes, size_t firstRow, size_t count,
+             float top) {
+    const float hair = hairline(l);
+    const float gutterRight = std::round(l.xHex() - l.advance), glyphRule = std::round(l.xGlyph() - l.advance);
+    const float height = static_cast<float>(count) * l.step;
+    const float bottom = std::max(l.height, top + height);
+    for (size_t r = 0; r < count; ++r) {
+        if ((firstRow + r) % 4 != 3) continue;
+        const float y = top + static_cast<float>(r) * l.step;
+        canvas.fill({0, y, l.width, y + l.step}, colors.stripe);
+    }
+    canvas.fill({0, top, gutterRight, bottom}, colors.panel);
+    canvas.fill({gutterRight, top, gutterRight + hair, bottom}, colors.rule);
+    canvas.fill({glyphRule, top, glyphRule + hair, bottom}, colors.rule);
+    const UINT divider = mix(colors.page, colors.rule, .55f);
+    for (unsigned g = 1; g < l.perRow / l.group; ++g) {
+        const float x = std::round(l.xHex() + static_cast<float>(g * (3 * l.group + 1) - 1) * l.advance);
+        canvas.fill({x, top, x + hair, top + height}, divider);
+    }
+    const auto layers = layersOf(bytes, count, l.perRow, l, static_cast<uint64_t>(firstRow) * l.perRow, true);
+    pen.block(layers.offsets[0], l.xOffset(), top, gutterRight - l.xOffset(), height, colors.faint);
+    pen.block(layers.offsets[1], l.xOffset(), top, gutterRight - l.xOffset(), height, colors.muted);
+    for (size_t ink = 0; ink < 4; ++ink) {
+        const UINT rgb = colors.of(static_cast<Ink>(ink));
+        if (layers.usedHex[ink]) pen.block(layers.hex[ink], l.xHex(), top, l.xGlyph() - l.xHex(), height, rgb);
+        if (layers.usedGlyphs[ink]) pen.block(layers.glyphs[ink], l.xGlyph(), top, l.xEnd() - l.xGlyph(), height, rgb);
+    }
+}
+}
+
 Result<PreviewPage> hexPage(const Document& doc, const Profile& profile, Viewport page, size_t first) {
     Canvas canvas(page.width, page.height);
-    const bool light = lightTheme();
-    const auto colors = colorsOf(light);
+    const auto colors = colorsOf(lightTheme());
     const auto fonts = probeFonts();
     const auto l = layoutOf(page, profile.size, fonts.ratio);
     canvas.fill({0, 0, l.width, l.height}, colors.page);
-    const size_t rows = rowCount(profile.size, l.perRow);
-    size_t visible = std::min(l.capacity, rows);
-    if (rows > l.capacity) first = std::min(first, rows - l.capacity);
+    // With a report there is no fixed column header: the report, a blank row, the "Hex dump" title and the column
+    // titles come first and scroll away with the rest, all in rows of one height.
+    const auto* report = reportOf(profile);
+    ReportPlan* plan = report ? &planOf(profile) : nullptr;
+    const size_t planned = plan ? plan->rows.size() : 0;
+    const size_t lead = report ? planned + hexIntroRows : 0;
+    const size_t rows = lead + rowCount(profile.size, l.perRow);
+    const size_t capacity = report ? l.reportCapacity : l.capacity;
+    size_t visible = std::min(capacity, rows);
+    if (rows > capacity) first = std::min(first, rows - capacity);
     else first = 0;
     if (l.font < 3.f) return PreviewPage{canvas.finish(), first, 0, 0};
     Pen pen(canvas, fonts, doc.language, l.font, l.step);
     Band{l, colors, canvas, pen, doc, profile}.draw();
 
-    const float hair = hairline(l);
-    const float headTop = l.bandHeight, bodyTop = l.bodyTop;
-    canvas.fill({0, headTop, l.width, bodyTop}, colors.panel);
-    canvas.fill({0, bodyTop - hair, l.width, bodyTop}, colors.rule);
-    const float gutterRight = std::round(l.xHex() - l.advance), glyphRule = std::round(l.xGlyph() - l.advance);
     if (profile.size == 0) {
+        const float hair = hairline(l);
+        canvas.fill({0, l.bandHeight, l.width, l.bodyTop}, colors.panel);
+        canvas.fill({0, l.bodyTop - hair, l.width, l.bodyTop}, colors.rule);
         const auto note = std::wstring(doc.language.text(L"This file is empty"));
-        pen.put(Pen::ui, note, l.margin, bodyTop + l.step, std::max(0.f, l.width - 2 * l.margin), l.step, colors.muted);
+        pen.put(Pen::ui, note, l.margin, l.bodyTop + l.step, std::max(0.f, l.width - 2 * l.margin), l.step, colors.muted);
         return PreviewPage{canvas.finish(), 0, 0, 0};
     }
-    const auto bytes = fetch(doc, profile.size, static_cast<uint64_t>(first) * l.perRow, visible * l.perRow);
-    if (!bytes) return std::unexpected(bytes.error());
-    visible = std::min(visible, rowCount(bytes->size(), l.perRow));
-    const float bodyHeight = static_cast<float>(visible) * l.step;
-
-    // The column titles.
-    const float titleY = headTop, titleH = l.headHeight - hair;
-    pen.put(Pen::ui, doc.language.text(L"Offset"), l.xOffset(), titleY, gutterRight - l.xOffset(), titleH, colors.muted);
-    Buffer numbers(l.perRow);
-    for (unsigned i = 0; i < l.perRow; ++i) numbers[i] = static_cast<std::byte>(i);
-    pen.block(hexText(numbers, l.perRow), l.xHex(), titleY + (titleH - l.step) / 2, l.xGlyph() - l.xHex(), l.step, colors.muted);
-    const auto decoded = std::wstring(doc.language.text(L"Decoded text"));
-    if (pen.width(Pen::ui, decoded) <= l.xEnd() - l.xGlyph())
-        pen.put(Pen::ui, decoded, l.xGlyph(), titleY, l.width - l.xGlyph(), titleH, colors.muted);
-
-    // Zebra rows, the tinted offset gutter and the rules between the three columns.
-    const float bottom = std::max(l.height, bodyTop + bodyHeight);
-    for (size_t r = 0; r < visible; ++r) {
-        if ((first + r) % 4 != 3) continue;
-        const float y = bodyTop + static_cast<float>(r) * l.step;
-        canvas.fill({0, y, l.width, y + l.step}, colors.stripe);
+    if (!report) hexHead(canvas, pen, colors, l, doc, l.bandHeight, l.headHeight, l.headHeight - hairline(l));
+    const float top = report ? l.bandHeight : l.bodyTop;
+    const size_t intro = std::min(visible, lead > first ? lead - first : 0);   // rows shown above the first byte row
+    if (report) {
+        ReportPainter painter(*report, *plan, doc.language, canvas, pen, colors, l);
+        for (size_t k = 0; k < intro; ++k) {
+            const size_t row = first + k;
+            const float y = top + static_cast<float>(k) * l.step;
+            if (row < planned) painter.draw(plan->rows[row], y);
+            else if (row == planned + 1) sectionTitle(canvas, pen, colors, l, doc.language.text(L"Hex dump"), y);
+            else if (row == planned + 2) hexHead(canvas, pen, colors, l, doc, y, l.step, l.step);
+        }
     }
-    canvas.fill({0, bodyTop, gutterRight, bottom}, colors.panel);
-    canvas.fill({gutterRight, bodyTop, gutterRight + hair, bottom}, colors.rule);
-    canvas.fill({glyphRule, bodyTop, glyphRule + hair, bottom}, colors.rule);
-    const UINT divider = mix(colors.page, colors.rule, .55f);
-    for (unsigned g = 1; g < l.perRow / l.group; ++g) {
-        const float x = std::round(l.xHex() + static_cast<float>(g * (3 * l.group + 1) - 1) * l.advance);
-        canvas.fill({x, bodyTop, x + hair, bodyTop + bodyHeight}, divider);
+    if (visible > intro) {
+        const size_t firstRow = first + intro - lead;
+        const auto bytes = fetch(doc, profile.size, static_cast<uint64_t>(firstRow) * l.perRow, (visible - intro) * l.perRow);
+        if (!bytes) return std::unexpected(bytes.error());
+        const size_t count = std::min(visible - intro, rowCount(bytes->size(), l.perRow));
+        hexRows(canvas, pen, colors, l, *bytes, firstRow, count, top + static_cast<float>(intro) * l.step);
+        visible = intro + count;
     }
-
-    // The bytes.
-    const auto layers = layersOf(*bytes, visible, l.perRow, l, static_cast<uint64_t>(first) * l.perRow, true);
-    const float blockHeight = static_cast<float>(visible) * l.step;
-    pen.block(layers.offsets[0], l.xOffset(), bodyTop, gutterRight - l.xOffset(), blockHeight, colors.faint);
-    pen.block(layers.offsets[1], l.xOffset(), bodyTop, gutterRight - l.xOffset(), blockHeight, colors.muted);
-    for (size_t ink = 0; ink < 4; ++ink) {
-        const UINT rgb = colors.of(static_cast<Ink>(ink));
-        if (layers.usedHex[ink]) pen.block(layers.hex[ink], l.xHex(), bodyTop, l.xGlyph() - l.xHex(), blockHeight, rgb);
-        if (layers.usedGlyphs[ink]) pen.block(layers.glyphs[ink], l.xGlyph(), bodyTop, l.xEnd() - l.xGlyph(), blockHeight, rgb);
-    }
-    return PreviewPage{canvas.finish(), first, visible, rows > l.capacity ? rows : 0};
+    return PreviewPage{canvas.finish(), first, visible, rows > capacity ? rows : 0};
 }
 
 // ---- The thumbnail ------------------------------------------------------------------------------------------------
@@ -527,9 +416,11 @@ Result<Bitmap> hexCard(const Document& doc, const Profile& profile, UINT side) {
         if (layers.usedHex[ink]) pen.block(layers.hex[ink], pad, top, edge - pad, blockHeight, colors.of(static_cast<Ink>(ink)));
 
     // The footer: what the file is on the left, its extension badge (as on the code thumbnails) on the right.
-    const std::wstring label(!profile.size  ? doc.language.text(L"Empty")
-                             : profile.kind ? doc.language.text(profile.kind->name)
-                                            : doc.language.text(L"Binary data"));
+    const auto* report = reportOf(profile);
+    const std::wstring label(!profile.size                       ? doc.language.text(L"Empty")
+                             : report && !report->kind.empty()   ? std::wstring_view(report->kind)
+                             : profile.kind                      ? doc.language.text(profile.kind->name)
+                                                                 : doc.language.text(L"Binary data"));
     const size_t letters = doc.extension.size() > 1 ? doc.extension.size() - 1 : 0;
     const float badgeX = letters ? std::max(0.f, edge - font * (.62f * static_cast<float>(letters) + 1)) : edge;
     if (side >= 64) pen.put(Pen::ui, label, pad, bottom, std::max(0.f, badgeX - 2 * pad), footer, colors.muted);
