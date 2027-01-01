@@ -59,7 +59,11 @@ Grid analyse(Ctx& ctx, Box& table) {
         if (widths.min > haveMin) spread(grid.min, grid.max, first, columns, widths.min - haveMin);
         if (widths.max > haveMax) spread(grid.max, grid.max, first, columns, widths.max - haveMax);
     }
-    for (uint32_t c = 0; c < grid.cols; ++c) grid.max[c] = std::max(grid.max[c], grid.min[c]);
+    for (uint32_t c = 0; c < grid.cols; ++c) {
+        // Whole pixels, so rounding the columns never leaves one narrower than its content.
+        grid.min[c] = std::ceil(grid.min[c] - .001f);
+        grid.max[c] = std::max(std::ceil(grid.max[c] - .001f), grid.min[c]);
+    }
     return grid;
 }
 

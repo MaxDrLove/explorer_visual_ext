@@ -107,7 +107,8 @@ public:
     // Background colour the page canvas takes from html/body (alpha 0 when neither sets one).
     [[nodiscard]] Argb canvasBackground();
     [[nodiscard]] float rootFontSize() const noexcept { return rootFont_; }
-    [[nodiscard]] bool authorStyled() const noexcept { return author_.rules() > 0; }
+    // The document brings style sheets or picks colours inline: it was written for a light page.
+    [[nodiscard]] bool authorStyled() const noexcept { return author_.rules() > 0 || coloured_; }
 private:
     void presentational(const Node& node, int32_t index, std::vector<css::Declaration>& out) const;
     const Node& root_;
@@ -116,6 +117,7 @@ private:
     css::Sheet author_;
     const css::Sheet* agent_{};
     float rootFont_{13};
+    bool coloured_{};
     size_t variableMaps_{};   // elements that got custom properties of their own: bounds the memory hostile CSS can claim
     std::vector<css::Match> scratch_;
 };

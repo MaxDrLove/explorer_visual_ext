@@ -969,6 +969,18 @@ std::wstring colorHint(std::wstring_view value) {
     });
     return hex ? L"#" + std::wstring(value) : std::wstring(value);
 }
+
+// The element picks colours itself, inline or through the old colour attributes.
+bool setsColours(const Node& node) {
+    for (const auto& attribute : node.attributes) {
+        const auto& name = attribute.name;
+        if (name == "bgcolor" || name == "color" || name == "text" || name == "link") return true;
+        if (name != "style" || attribute.value.size() > 32768) continue;
+        const auto value = css::lower(attribute.value);
+        if (value.find(L"color") != value.npos || value.find(L"background") != value.npos) return true;
+    }
+    return false;
+}
 }  // namespace
 
 const std::wstring* intern(std::wstring_view text) {
@@ -997,7 +1009,9 @@ StyleEngine::StyleEngine(const Node& root, const Environment& environment) : roo
     const css::Media media{environment.viewportWidth, environment.viewportHeight, environment.dark};
     size_t budget = css::kMaxSheetChars;
     for (const auto& view : views_) {
-        if (!view.node || view.node->tag != "style" || budget == 0) continue;
+        if (!view.node) continue;
+        coloured_ = coloured_ || setsColours(*view.node);
+        if (view.node->tag != "style" || budget == 0) continue;
         if (const auto* type = view.node->attribute("type"); type && !trim(*type).empty() && !equalsNoCase(trim(*type), "text/css")) continue;
         if (const auto* mediaQuery = view.node->attribute("media"); mediaQuery && !css::mediaMatches(*mediaQuery, media)) continue;
         std::wstring text;

@@ -3,6 +3,19 @@
 #include "rich_doc.h"
 #include <climits>
 
+// CHECKs that name the numbers when they fail: `actual` must be within `tolerance` of `expected`; CHECK_MSG adds a note.
+#define CHECK_CLOSE(actual, expected, tolerance) \
+    do { \
+        const double actualValue_ = static_cast<double>(actual), expectedValue_ = static_cast<double>(expected); \
+        if (std::abs(actualValue_ - expectedValue_) > static_cast<double>(tolerance)) \
+            throw std::runtime_error(std::format("{}:{}: {} is {}, expected {} (+-{})", __FILE__, __LINE__, #actual, actualValue_, expectedValue_, \
+                                                 static_cast<double>(tolerance))); \
+    } while (false)
+#define CHECK_MSG(condition, note) \
+    do { \
+        if (!(condition)) throw std::runtime_error(std::format("{}:{}: {} ({})", __FILE__, __LINE__, #condition, note)); \
+    } while (false)
+
 // Fixtures shared by the rich document renderer's tests (t_rich_render*.cpp): a tiny DOM builder, a Document rig with a
 // chosen pane, theme and DPI, and queries on rendered pages.
 namespace tests::richtest {

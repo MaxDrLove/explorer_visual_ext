@@ -152,6 +152,7 @@ void layoutRow(Ctx& ctx, Box& box, float contentWidth) {
             if (crossOf(style, styleOf(b)) == CrossAlign::baseline && b.baseline >= 0) shift[k] = baseline - (b.margin[0] + b.baseline);
             cross = std::max(cross, shift[k] + b.height + b.margin[0] + b.margin[2]);
         }
+        if (lines.size() == 1) cross = std::max(cross, usedHeight(ctx, box, cross));   // a lone line fills the container's own height
         for (size_t k = 0; k < line.size(); ++k) {
             Box& b = *items[line[k]].box;
             const Style& is = styleOf(b);
