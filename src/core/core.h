@@ -150,7 +150,8 @@ const IFormatHandler& fontFile();
 const IFormatHandler& dataFile();
 const IFormatHandler& richDocument();   // .md .markdown .html .htm: formatted, script-free rendering
 const IFormatHandler& spreadsheet();    // .xlsx .xlsm .xltx .xltm
-const IFormatHandler& dataDump();       // .dat .bin
+const IFormatHandler& dataDump();       // .dat .bin and the binary formats with a header report (PE files, EOT fonts)
+const IFormatHandler& helpFile();       // .chm: compiled HTML Help books (table of contents)
 // Optional groups: declared always, defined (and registered) only when their CMake option is ON.
 const IFormatHandler& systemCodec();    // ENABLE_EXTRA_CODECS
 const IFormatHandler& rasterExtra();    // ENABLE_EXTRA_CODECS
@@ -169,18 +170,20 @@ public:
     Theme theme = Theme::light;
     bool folders = true;   // config.json "folders": false turns the folder preview off
     // Windows 11 already thumbnails, previews and icons these formats. Archives left the list because Explorer shows
-    // no contents for them, and .html/.htm because its preview pane only shows their source text; those extensions
-    // are registered for the preview pane only (see kPreviewOnly).
+    // no contents for them, .html/.htm because its preview pane only shows their source text, and .txt/.ini because
+    // its plain previewer has no line numbers, colors or wrapping; those extensions are registered for the preview
+    // pane only (see kPreviewOnly).
     static constexpr std::string_view kWindowsNativeBlocklist[]{
         ".jpg",".jpeg",".png",".bmp",".dib",".gif",".tif",".tiff",
-        ".webp",".jxr",".wdp",".hdp",".txt",".rtf",".pdf",".xps",".oxps",
-        ".mht",".mhtml",".xml",".ini",".log",".ttf",".otf",".ttc",".fon"
+        ".webp",".jxr",".wdp",".hdp",".rtf",".pdf",".xps",".oxps",
+        ".mht",".mhtml",".xml",".log",".ttf",".otf",".ttc",".fon"
     };
-    // Native archives (the preview pane lists their folders and files) and web pages (the preview pane renders them):
-    // thumbnails and icons stay Windows'.
+    // Native archives (the preview pane lists their folders and files), web pages (the preview pane renders them),
+    // plain text and INI files (the preview pane draws them like source code) and Remote Desktop connection files:
+    // thumbnails and icons stay Windows' (or the owning application's).
     static constexpr std::string_view kPreviewOnly[]{
         ".zip",".rar",".7z",".tar",".gz",".tgz",".bz2",".tbz2",".xz",".txz",".zst",".tzst",
-        ".cab",".iso",".lzh",".lha",".html",".htm"
+        ".cab",".iso",".lzh",".lha",".html",".htm",".txt",".ini",".rdp"
     };
     [[nodiscard]] static bool previewOnly(std::string_view extension);
     // Preview-pane handlers that are deliberately taken over from whatever Windows, Office or another product registers

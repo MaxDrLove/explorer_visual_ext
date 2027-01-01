@@ -399,6 +399,23 @@ EVE_TEST(text_lexer_config_and_devops_languages) {
     });
 }
 
+EVE_TEST(text_lexer_remote_desktop_files) {
+    run({
+        {".rdp",
+         {L"screen mode id:i:2", L"full address:s:server.example.com", L"username:s:CORP\\alice",
+          L"password 51:b:01000000D08C9DDF", L"alternate shell:s:", L"gatewayusagemethod:i:4", L"malformed line: value",
+          L"; not a comment, just a setting:s:x"},
+         {{0, L"screen mode id", Kind::property}, {0, L"i:2", Kind::type}, {0, L"2", Kind::number},
+          {1, L"full address", Kind::property}, {1, L"s:server", Kind::type},
+          {1, L"server.example.com", Kind::string}, {2, L"CORP", Kind::string},
+          {3, L"password 51", Kind::property}, {3, L"01000000D08C9DDF", Kind::comment},
+          {4, L"alternate shell", Kind::property}, {5, L"4", Kind::number},
+          {6, L"malformed line", Kind::property}, {6, L"value", Kind::string}}},
+    });
+    // A single line never carries anything over to the next one.
+    CHECK(kind(".rdp", {L"a:b:c", L"x:i:1"}, 1, L"1") == Kind::number);
+}
+
 EVE_TEST(text_lexer_document_languages) {
     run({
         {".rst",

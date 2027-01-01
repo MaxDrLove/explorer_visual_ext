@@ -16,7 +16,7 @@ constexpr std::string_view requested[]{
     ".glsl", ".hlsl", ".wgsl", ".metal", ".frag", ".vert", ".comp", ".cu", ".cuh",
     ".mdx", ".rst", ".adoc", ".tex", ".bib", ".org", ".properties", ".conf", ".cfg", ".tf", ".tfvars", ".hcl",
     ".nix", ".gradle", ".mk", ".psm1", ".psd1", ".bash", ".zsh", ".fish", ".cmd", ".ps1",
-    ".diff", ".patch", ".ndjson", ".ass", ".ssa", ".sub", ".lrc"};
+    ".diff", ".patch", ".ndjson", ".ass", ".ssa", ".sub", ".lrc", ".rdp"};
 
 struct Sample {
     std::string_view ext, text;
@@ -103,6 +103,8 @@ constexpr Sample samples[]{
              "Dialogue: Marked=0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hi\n"},
     {".sub", "{1}{25}Hello|world\n{30}{60}Bye\n"},
     {".lrc", "[ti:T]\n[00:01.00]Hello\n"},
+    {".rdp", "screen mode id:i:2\nfull address:s:server.example.com\nusername:s:CORP\\alice\n"
+             "password 51:b:01000000D08C9DDF0115D1118C7A00C04FC297EB\nalternate shell:s:\n"},
     // Formats that were already handled, so the table covers the whole extension list.
     {".srt", "1\n00:00:01,000 --> 00:00:02,000\nHi\n"},
     {".vtt", "WEBVTT\n\n00:01.000 --> 00:02.000\nHi\n"},
@@ -246,6 +248,9 @@ EVE_TEST(text_legacy_behaviour) {
 
 EVE_TEST(text_decodes_every_encoding) {
     std::wstring encoding;
+    // mstsc writes .rdp files as UTF-16LE with a byte order mark.
+    CHECK(modelText(".rdp", utf16(u"full address:s:h\u00f4te\nusername:s:alice\n", true), &encoding) ==
+              L"full address:s:h\u00f4te\nusername:s:alice\n" && encoding == L"UTF-16LE");
     CHECK(modelText(".c", bytes("h\xc3\xa9llo w\xc3\xb6rld\n"), &encoding) == L"h\u00e9llo w\u00f6rld\n" && encoding == L"UTF-8");
     CHECK(modelText(".c", bytes("\xef\xbb\xbf" "hello\n"), &encoding) == L"hello\n" && encoding == L"UTF-8 BOM");
     CHECK(modelText(".c", utf16(u"h\u00e9llo\n", true), &encoding) == L"h\u00e9llo\n" && encoding == L"UTF-16LE");
