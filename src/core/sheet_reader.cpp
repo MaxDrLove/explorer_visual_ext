@@ -665,8 +665,6 @@ public:
                 if (limit_.dimensionOnly && !sheet_.declared.empty()) break;
                 readData();
                 if (stopped_) break;
-            } else if (name == L"sheetProtection") {
-                sheet_.locked = truthy(cur_.attribute(L"sheet"));
             } else if (name == L"mergeCell") {
                 readMerge();
             }

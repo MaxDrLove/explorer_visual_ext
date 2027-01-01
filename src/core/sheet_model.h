@@ -62,7 +62,6 @@ struct Sheet {
     std::wstring name;
     Part part = Part::worksheet;
     bool hidden{};            // state hidden or veryHidden
-    bool locked{};            // <sheetProtection sheet="1">
     bool failed{};            // the part is missing or unreadable
     bool truncated{};         // more rows exist than were read
     bool loaded{};            // its cells were read (thumbnails and properties read less than the preview)

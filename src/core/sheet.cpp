@@ -71,13 +71,12 @@ Properties propertiesOf(const Document& doc, const Workbook& book) {
     add(L"Modified", doc::dateText(book.modified, true));
     add(L"Application", doc::tidy(book.application, 80));
 
-    std::vector<std::wstring> visible, hidden, locked;
+    std::vector<std::wstring> visible, hidden;
     uint64_t rows = 0;
     bool approximate = false;
     const sheet::Sheet* first = nullptr;
     for (const sheet::Sheet& sheet : book.sheets) {
         (sheet.hidden ? hidden : visible).push_back(sheet.name);
-        if (sheet.locked) locked.push_back(sheet.name);
         if (sheet.part != sheet::Part::worksheet) continue;
         if (!sheet.hidden && !first && !(sheet.used.empty() && sheet.declared.empty())) first = &sheet;
         const bool declared = !sheet.declared.empty();
@@ -100,8 +99,8 @@ Properties propertiesOf(const Document& doc, const Workbook& book) {
     if (rows) add(L"Rows", rowText);
     add(L"Hidden sheets", joined(hidden, 160));
     if (book.macros) add(L"Macros", L"VBA");
-    if (book.locked) locked.insert(locked.begin(), say(L"Workbook"));
-    add(L"Protected", joined(locked, 160));
+    // Protected sheets come after <sheetData>, which the properties never read, so only the workbook lock is known.
+    if (book.locked) add(L"Protected", say(L"Workbook"));
     return out;
 }
 
