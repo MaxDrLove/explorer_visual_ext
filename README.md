@@ -9,7 +9,14 @@
   <a href="#preview-pane">Preview pane</a> &nbsp;·&nbsp;
   <a href="#command-line">CLI</a> &nbsp;·&nbsp;
   <a href="#settings">Settings</a> &nbsp;·&nbsp;
-  <a href="#troubleshooting">Troubleshooting</a>
+  <a href="#troubleshooting">Troubleshooting</a> &nbsp;·&nbsp;
+  <a href="#license">License</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/MaxDrLove/explorer_visual_ext/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/MaxDrLove/explorer_visual_ext?style=flat-square&color=0078d4"></a>
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/github/license/MaxDrLove/explorer_visual_ext?style=flat-square&color=2ea44f"></a>
+  <img alt="Windows 11 x64" src="https://img.shields.io/badge/Windows%2011-x64-0078d4?style=flat-square">
 </p>
 
 **Explorer Visual Ext** lets you recognize a 3D model, browse the inside of an archive, read a rendered Markdown page, scroll an Excel sheet, list the contents of a folder, read the first lines of a source file, or check the exports of a DLL without opening another app. It adds thumbnails and Preview pane renderers to Windows 11 File Explorer for file types it cannot show on its own, and ships the same rendering engine as a standalone command-line tool.
@@ -334,3 +341,7 @@ For example, a lean build with only the always-on handlers (19 handlers, 290 ext
 cmake --preset x64-release -DENABLE_EXTRA_CODECS=OFF -DENABLE_EXTRA_3D=OFF -DENABLE_EBOOK=OFF
 cmake --build --preset x64-release
 ```
+
+## License
+
+Explorer Visual Ext is released under the [MIT License](LICENSE). The libraries it is built with keep their own licenses (MIT, BSD and public domain): the build copies them to `dist\licenses`, and the release zip ships them in the same place.
