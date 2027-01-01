@@ -4,7 +4,7 @@ param()
 
 $kWindowsNativeBlocklist = @(
     '.jpg','.jpeg','.png','.bmp','.dib','.gif','.tif','.tiff','.webp','.jxr','.wdp','.hdp',
-    '.txt','.rtf','.pdf','.xps','.oxps','.mht','.mhtml','.xml','.ini','.log',
+    '.rtf','.pdf','.xps','.oxps','.mht','.mhtml','.xml','.log',
     '.ttf','.otf','.ttc','.fon'
 )
 $data = & (Join-Path $dist 'eve-cli.exe') list-handlers --json
@@ -20,7 +20,7 @@ foreach ($handler in $handlers) {
         throw (Get-Message 'Invalid handler descriptor.')
     }
     foreach ($ext in $handler.Value) {
-        if ($ext -notmatch '^\.[a-z0-9]+$' -or $ext -in $kWindowsNativeBlocklist) {
+        if ($ext -notmatch '^\.[a-z0-9_]+$' -or $ext -in $kWindowsNativeBlocklist) {
             throw ((Get-Message 'Forbidden file extension: {0}') -f $ext)
         }
     }

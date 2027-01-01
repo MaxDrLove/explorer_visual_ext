@@ -180,6 +180,7 @@ constexpr Translation kTranslations[]{
 #include "i18n/sheet.inc"
 #include "i18n/dump.inc"
 #include "i18n/binfo.inc"
+#include "i18n/chm.inc"
 #include "i18n/folder.inc"
 };
 }

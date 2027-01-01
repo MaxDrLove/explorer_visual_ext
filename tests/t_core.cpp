@@ -121,7 +121,12 @@ EVE_TEST(core_legacy) {
     HandlerRegistry registry;
     auto stream = take(IByteStream::fromMemory(bytes("{\"test\":true}")));
     // Windows-native formats stay blocked; archives are supported now, so their extensions only reject wrong content.
-    for (auto ext : {".gif",".png",".jpg",".pdf",".txt",".JpG",".TTF"}) CHECK(!registry.open(ext, stream));
+    for (auto ext : {".gif",".png",".jpg",".pdf",".rtf",".JpG",".TTF"}) CHECK(!registry.open(ext, stream));
+    // Plain text and INI files are drawn like source code, in the preview pane only.
+    for (auto ext : {".txt",".ini"}) {
+        CHECK(registry.lookup(ext) && HandlerRegistry::previewOnly(ext) && !HandlerRegistry::blocked(ext));
+        CHECK(registry.open(ext, stream));
+    }
     for (auto ext : {".zip",".rar",".7z",".tar",".gz",".bz2"}) {
         CHECK(registry.lookup(ext) && HandlerRegistry::previewOnly(ext) && !HandlerRegistry::blocked(ext));
         CHECK(!registry.open(ext, stream));
