@@ -164,13 +164,16 @@ EVE_TEST(folder_counts_sizes_and_summary) {
     makeFile(dir / L"a.bin", 1000);
     makeFile(dir / L"b.bin", 548);
     makeFile(dir / L"empty.txt");
+    makeFile(dir / L"read-only.txt", 0, FILE_ATTRIBUTE_READONLY);
     const auto listing = listed(dir);
-    CHECK(listing.folders == 2 && listing.files == 3 && listing.bytes == 1548);
+    CHECK(listing.folders == 2 && listing.files == 4 && listing.bytes == 1548);
     CHECK(!listing.omitted && !listing.incomplete);
     const auto a = std::ranges::find(listing.entries, L"a.bin", &dirlist::Entry::name);
     CHECK(a != listing.entries.end() && a->size == 1000 && a->modified != 0);   // the directory entry carries both
-    CHECK(dirlist::summaryText(listing, english()) == L"2 folders | 3 files | 1.5 KiB");
-    CHECK(dirlist::summaryText(listing, french()) == L"2 dossiers | 3 fichiers | 1,5 Kio");
+    const auto locked = std::ranges::find(listing.entries, L"read-only.txt", &dirlist::Entry::name);
+    CHECK(locked != listing.entries.end() && (locked->attributes & FILE_ATTRIBUTE_READONLY) && !locked->hidden());
+    CHECK(dirlist::summaryText(listing, english()) == L"2 folders | 4 files | 1.5 KiB");
+    CHECK(dirlist::summaryText(listing, french()) == L"2 dossiers | 4 fichiers | 1,5 Kio");
 }
 EVE_TEST(folder_hidden_entries_follow_explorers_settings) {
     const auto dir = scratch().folder(L"hidden");
