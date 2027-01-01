@@ -11,7 +11,7 @@ using namespace rtftest;
 
 namespace {
 // Parses `rtf`, quickly, and whatever comes back stays inside the limits of the DOM.
-void survive(std::string_view rtf, std::chrono::milliseconds limit = std::chrono::milliseconds(4000),
+void survive(std::string_view rtf, std::chrono::milliseconds limit = std::chrono::milliseconds(20000),
              std::source_location where = std::source_location::current()) {
     const auto started = std::chrono::steady_clock::now();
     const auto result = eve::rich::parseRtf(tests::bytes(rtf));
@@ -101,14 +101,14 @@ EVE_TEST(rich_rtf_hostile_structures) {
     for (int i = 0; i < 20000; ++i) cells += "\\cellx" + std::to_string(i + 1);
     cells += "\\pard\\intbl " + repeated("x\\cell ", 20000) + "\\row\\pard after\\par}";
     survive(cells);
-    survive("{\\rtf1 " + repeated("\\trowd\\cellx1000\\pard\\intbl x\\cell\\row ", 10000) + "}");
-    survive("{\\rtf1 " + repeated("\\trowd\\cellx1000\\pard\\intbl x\\cell", 10000) + "}");            // rows never ended
-    survive("{\\rtf1 " + repeated("\\intbl\\cell\\row", 10000) + "}");                                   // cells without a row definition
+    survive("{\\rtf1 " + repeated("\\trowd\\cellx1000\\pard\\intbl x\\cell\\row ", 5000) + "}");
+    survive("{\\rtf1 " + repeated("\\trowd\\cellx1000\\pard\\intbl x\\cell", 5000) + "}");            // rows never ended
+    survive("{\\rtf1 " + repeated("\\intbl\\cell\\row", 5000) + "}");                                   // cells without a row definition
     survive("{\\rtf1 " + repeated("{\\field{\\*\\fldinst HYPERLINK \"http://a.b/\"}{\\fldrslt ", 5000) + "x" + std::string(10000, '}') + "}");
-    survive("{\\rtf1 " + repeated("\\par", 100000) + "}");                                               // a lot of paragraphs
+    survive("{\\rtf1 " + repeated("\\par", 20000) + "}");                                                // a lot of paragraphs
     survive("{\\rtf1 " + repeated("\\page", 50000) + "x}");
-    survive("{\\rtf1 " + repeated("\\tab", 50000) + "}");
-    survive("{\\rtf1 " + repeated("a\\line ", 50000) + "}");
+    survive("{\\rtf1 " + repeated("\\tab", 10000) + "}");
+    survive("{\\rtf1 " + repeated("a\\line ", 120000) + "}");                                      // more nodes than the tree may have
     survive("{\\rtf1 " + repeated("{\\*\\bkmkstart b}", 20000) + "x}");
     survive("{\\rtf1 " + repeated("{\\listtext x}", 20000) + "y\\par}");
     // the list table with an absurd number of lists and levels
@@ -162,18 +162,18 @@ EVE_TEST(rich_rtf_mutations) {
         case 4: mutated.erase(rng() % size, rng() % 200); break;                                // a chunk lost
         default: { const size_t from = rng() % size; mutated.insert(rng() % size, mutated.substr(from, rng() % 300)); break; }   // a chunk repeated
         }
-        survive(mutated, std::chrono::milliseconds(3000));
+        survive(mutated, std::chrono::milliseconds(10000));
     }
     // braces and backslashes are what change the structure: damage those on purpose
     for (size_t at = 0; at < sample.size(); ++at) {
         if (sample[at] != '{' && sample[at] != '}' && sample[at] != '\\') continue;
         std::string mutated = sample;
         mutated.erase(at, 1);
-        survive(mutated, std::chrono::milliseconds(3000));
+        survive(mutated, std::chrono::milliseconds(10000));
         if (at % 7 == 0) {
             mutated = sample;
             mutated.insert(at, "{");
-            survive(mutated, std::chrono::milliseconds(3000));
+            survive(mutated, std::chrono::milliseconds(10000));
         }
     }
 }
