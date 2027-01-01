@@ -550,8 +550,9 @@ Bitmap paintCard(const Document& doc, const Workbook& book, UINT side) {
             break;
         }
 
-    // The real proportions of the sheet, shrunk so that a handful of columns and a dozen rows are visible.
-    const float f = std::max(edge / 256.f * .85f, .2f);
+    // The real proportions of the sheet, shrunk so that a handful of columns and a dozen rows are visible: the frame
+    // (headers and row numbers) at `f`, the cells smaller at `z`, so that more of the sheet shows.
+    const float f = std::max(edge / 256.f * .85f, .2f), z = std::max(f * .75f, .15f);
     const int gutterWidth = std::max(4, whole(26 * f)), headerHeight = std::max(3, whole(15 * f));
     const int limit = static_cast<int>(side);
     const bool showLabels = headerHeight >= 12;
@@ -567,7 +568,7 @@ Bitmap paintCard(const Document& doc, const Workbook& book, UINT side) {
             bool hidden = false;
             const float chars = columnChars(*sheet, c, hidden);
             if (hidden) continue;
-            const int width = std::max(8, whole(chars * 7 * f));
+            const int width = std::max(8, whole(chars * 7 * z));
             columns.push_back({c, x, x + width});
             x += width;
         }
@@ -584,7 +585,7 @@ Bitmap paintCard(const Document& doc, const Workbook& book, UINT side) {
         int y = headerHeight;
         uint32_t next = sheet->used.row1;
         const auto height = [&](float points) {
-            return std::max(4, whole((points > 0 ? points : sheet->defaultRow > 0 ? sheet->defaultRow : 15.f) * 4.f / 3.f * f));
+            return std::max(4, whole((points > 0 ? points : sheet->defaultRow > 0 ? sheet->defaultRow : 15.f) * 4.f / 3.f * z));
         };
         const auto add = [&](uint32_t number, const Row* data) {
             const int h = height(data ? data->height : 0);
@@ -600,7 +601,7 @@ Bitmap paintCard(const Document& doc, const Workbook& book, UINT side) {
             ++next;
         }
     }
-    const int fillerHeight = std::max(4, whole(20 * f));
+    const int fillerHeight = std::max(4, whole(20 * z));
     for (int y = lines.empty() ? headerHeight : lines.back().y1; y < limit; y += fillerHeight)
         lines.push_back({0, nullptr, y, y + fillerHeight});
 
@@ -611,7 +612,7 @@ Bitmap paintCard(const Document& doc, const Workbook& book, UINT side) {
     for (const Strip& line : lines) pen.rect(0, F(line.y1 - 1), edge, F(line.y1), pal.grid);
     for (const Column& column : columns) pen.rect(F(column.x1 - 1), 0, F(column.x1), edge, pal.grid);
     if (columns.empty()) {
-        const int step = std::max(8, whole(64 * f));
+        const int step = std::max(8, whole(64 * z));
         for (int x = gutterWidth + step; x < limit; x += step) pen.rect(F(x - 1), 0, F(x), edge, pal.grid);
     }
     pen.rect(0, F(headerHeight - 1), edge, F(headerHeight), rule);
@@ -633,7 +634,7 @@ Bitmap paintCard(const Document& doc, const Workbook& book, UINT side) {
         }
     }
 
-    const float pad = std::max(2.f, 4 * f), charWidth = std::max(2.f, 5.2f * f);
+    const float pad = std::max(2.f, 4 * z), charWidth = std::max(2.f, 5.2f * z);
     for (const Strip& line : lines) {
         if (!line.data) continue;
         for (const Column& column : columns) {
@@ -653,10 +654,11 @@ Bitmap paintCard(const Document& doc, const Workbook& book, UINT side) {
             const uint32_t background = fill ? *fill : pal.page;
             const uint32_t ink = readable(shown.color ? *shown.color : font.color ? *font.color : pal.text, background);
             const uint32_t bar = mix(ink, background, font.bold ? .2 : .45);
-            const float barHeight = std::max(2.f, F(line.y1 - line.y0) * .3f);
+            // The thickness follows the font, not the row, so that a tall row does not get a fat bar.
+            const float barHeight = std::clamp(font.size * 4.f / 3.f * z * .41f, 2.f, std::max(2.f, F(line.y1 - line.y0) - 3.f));
             const float room = F(column.x1 - column.x0) - 2 * pad;
             if (room < 2) continue;
-            const float width = std::clamp(static_cast<float>(length) * charWidth, 3.f, room);
+            const float width = std::clamp(static_cast<float>(length) * charWidth * std::clamp(font.size / 11.f, .5f, 3.f), 3.f, room);
             const bool right = format.horizontal == Horizontal::right ||
                                (format.horizontal == Horizontal::general && shown.align == Align::right);
             const bool centre = format.horizontal == Horizontal::center ||
