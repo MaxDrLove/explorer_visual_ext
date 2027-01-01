@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main, improvements]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Build and test (Windows x64, Release)
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Toolchain
+        shell: pwsh
+        run: |
+          cmake --version
+          ninja --version
+
+      # The documented build: configure, build, run every test suite, install into dist\.
+      - name: Build, test and install
+        shell: pwsh
+        run: .\scripts\build.ps1
+
+      - name: Binary report
+        shell: pwsh
+        run: |
+          .\dist\eve-cli.exe --lang en info .\dist\explorer_visual_ext.dll |
+            Select-String 'ASLR|DEP|Control Flow Guard|Stack cookie|Shadow stack|Status'
+
+      # Nothing of the build machine may end up in the binaries (see /d1trimfile in CMakeLists.txt).
+      - name: No build-machine paths in the binaries
+        shell: pwsh
+        run: |
+          $needles = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, 'C:\Users\runneradmin', 'D:\a\')
+          $hits = foreach ($file in 'dist\explorer_visual_ext.dll', 'dist\eve-cli.exe') {
+            $text = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($file))
+            foreach ($needle in $needles | Where-Object { $_ }) {
+              if ($text.IndexOf($needle, [StringComparison]::OrdinalIgnoreCase) -ge 0) { "$file contains $needle" }
+            }
+          }
+          if ($hits) { $hits; throw 'Build-machine paths found in the binaries.' }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-${{ github.sha }}
+          path: dist
+          retention-days: 7
