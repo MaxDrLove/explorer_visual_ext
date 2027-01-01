@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Quarterly report</title>
+<style>
+  body { font-family: Segoe UI, Arial, sans-serif; margin: 24px; color: #1f2328; }
+  h1 { color: #0b3d91; border-bottom: 2px solid #0b3d91; padding-bottom: 6px; }
+  .card { background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 8px; padding: 12px 16px; margin: 12px 0; }
+  .ok { color: #1a7f37; font-weight: bold; }
+  .warn { color: #9a6700; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { border: 1px solid #d0d7de; padding: 6px 10px; text-align: left; }
+  th { background: #eaeef2; }
+  code { background: #eaeef2; padding: 1px 4px; border-radius: 4px; font-family: Consolas, monospace; }
+</style>
+<script>document.write("this must never run");</script>
+</head>
+<body>
+<h1>Quarterly report</h1>
+<p>This page is <strong>rendered</strong>, not shown as source. <em>Emphasis</em>, <u>underline</u>, <s>strike</s>,
+<a href="https://example.com">a link</a> and <code>inline code</code>.</p>
+
+<div class="card">
+  <h2>Summary</h2>
+  <p class="ok">All checks passed.</p>
+  <p class="warn">Two warnings need a review.</p>
+  <ul>
+    <li>Revenue grew by 12%</li>
+    <li>Costs stayed flat
+      <ul><li>Hosting</li><li>Support</li></ul>
+    </li>
+  </ul>
+</div>
+
+<table>
+  <thead><tr><th>Region</th><th>Units</th><th>Revenue</th></tr></thead>
+  <tbody>
+    <tr><td>North</td><td>1,200</td><td>$48,000</td></tr>
+    <tr><td>South</td><td>950</td><td>$38,500</td></tr>
+    <tr><td>West</td><td>1,480</td><td>$59,200</td></tr>
+  </tbody>
+</table>
+
+<p>Embedded image (data URI):</p>
+<img alt="red bar" width="240" height="20"
+ src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==">
+
+<ol>
+  <li>First</li>
+  <li>Second</li>
+</ol>
+<blockquote>Quoted paragraph from the customer.</blockquote>
+<pre>preformatted
+   text stays as is</pre>
+<div style="background:#ff0000;height:24px;width:60%"></div>
+<p style="text-align:center;color:#57606a">Centered footer &copy; 2027</p>
+</body>
+</html>
