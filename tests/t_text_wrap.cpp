@@ -146,6 +146,13 @@ std::string registryExport(size_t keys) {
                             "  34,35\r\n\"Count\"=dword:{1:08x}\r\n\r\n", i, i * 7);
     return text;
 }
+// The dark theme for the life of the object; the tests run with the light one.
+struct Night {
+    Night() { setTheme(Theme::dark); }
+    ~Night() { setTheme(Theme::light); }
+    Night(const Night&) = delete;
+    Night& operator=(const Night&) = delete;
+};
 }
 
 EVE_TEST(text_wrap_counts_the_cells_of_a_character) {
@@ -156,35 +163,35 @@ EVE_TEST(text_wrap_counts_the_cells_of_a_character) {
 }
 
 EVE_TEST(text_wrap_breaks_at_blanks_and_separators) {
-    expectRows(L"hello world", 10, {L"hello", L"world"});
+    expectRows(L"hello world", 10, {L"hello", L"..world"});
     expectRows(L"hello world", 11, {L"hello world"});
-    expectRows(L"abcdefghijklmnopqrstuvwxyz", 10, {L"abcdefghij", L"klmnopqrst", L"uvwxyz"});   // a word too long is cut
-    expectRows(L"path/to/some/file.txt", 10, {L"path/to/", L"some/", L"file.txt"});
-    expectRows(L"one,two;three-four\\five", 8, {L"one,two;", L"three-", L"four\\", L"five"});
-    expectRows(L"aaa          bbb", 5, {L"aaa", L"bbb"});   // the blanks at a break are not drawn
-    expectRows(L"  two", 10, {L"  two"});                   // the first row keeps the indent of the line
+    expectRows(L"abcdefghijklmnopqrstuvwxyz", 10, {L"abcdefghij", L"..klmnopqr", L"..stuvwxyz"});   // a word too long is cut
+    expectRows(L"path/to/some/file.txt", 10, {L"path/to/", L"..some/", L"..file.txt"});
+    expectRows(L"one,two;three-four\\five", 8, {L"one,two;", L"..three-", L"..four\\", L"..five"});
+    expectRows(L"aaa          bbb", 5, {L"aaa", L"..bbb"});   // the blanks at a break are not drawn
+    expectRows(L"  two", 10, {L"  two"});                      // the first row keeps the indent of the line
     expectRows(L"", 10, {L""});
     expectRows(L"     ", 4, {L""});
 
     const auto capped = txt::wrapRows(L"aaaa bbbb cccc dddd", 5, 2);
     CHECK(capped.rows.size() == 2 && capped.more);
-    CHECK(!txt::wrapRows(L"aaaa bbbb", 5, 2).more && txt::wrapRows(L"aaaa bbbb", 5, 1).more);
+    CHECK(!txt::wrapRows(L"aaaa bbbb", 6, 2).more && txt::wrapRows(L"aaaa bbbb", 6, 1).more);
 }
 
 EVE_TEST(text_wrap_continuation_rows_hang_under_the_text) {
+    expectRows(L"no indent at all in this line", 12, {L"no indent at", L"..all in", L"..this line"});   // two cells at least
     expectRows(L"- alpha beta gamma delta", 12, {L"- alpha beta", L"..gamma", L"..delta"});
     expectRows(L"12. twelve is a long item", 14, {L"12. twelve is", L"....a long", L"....item"});
     expectRows(L"    indented words that wrap", 14, {L"    indented", L"....words that", L"....wrap"});
-    expectRows(L"no indent at all in this line", 12, {L"no indent at", L"all in this", L"line"});
 }
 
 EVE_TEST(text_wrap_measures_wide_and_combining_characters) {
     expectRows(L"\u65e5\u672c\u8a9e\u306e\u30c6\u30b9\u30c8", 6,
-               {L"\u65e5\u672c\u8a9e", L"\u306e\u30c6\u30b9", L"\u30c8"});
+               {L"\u65e5\u672c\u8a9e", L"..\u306e\u30c6", L"..\u30b9\u30c8"});
     const auto wide = txt::wrapRows(L"\u65e5\u672c\u8a9e\u306e\u30c6\u30b9\u30c8", 6, 9);
-    CHECK(wide.rows[0].cells == 6 && wide.rows[2].cells == 2);
-    expectRows(L"e\u0301e\u0301e\u0301", 2, {L"e\u0301e\u0301", L"e\u0301"});                    // accents take no room
-    expectRows(L"\U0001f600\U0001f600\U0001f600", 4, {L"\U0001f600\U0001f600", L"\U0001f600"});   // one pair, one character
+    CHECK(wide.rows[0].cells == 6 && wide.rows[2].cells == 4);
+    expectRows(L"e\u0301e\u0301e\u0301", 2, {L"e\u0301e\u0301", L".e\u0301"});                    // accents take no room
+    expectRows(L"\U0001f600\U0001f600\U0001f600", 4, {L"\U0001f600\U0001f600", L"..\U0001f600"});   // one pair, one character
     expectRows(L"\u65e5\u672c", 1, {L"\u65e5", L"\u672c"});   // a row takes at least one character: wrapping ends
 }
 
@@ -224,7 +231,8 @@ EVE_TEST(text_wrapped_rows_carry_the_number_of_their_line_only_once) {
     const Look look(2);
     const auto& image = page.bitmap;
     CHECK(look.number(image, 0) && look.text(image, 0, 0, 30));
-    for (size_t row = 1; row < 6; ++row) CHECK(!look.number(image, row) && look.text(image, row, 0, 30));
+    for (size_t row = 1; row < 6; ++row)   // indented by two cells
+        CHECK(!look.number(image, row) && !look.text(image, row, 0, 1.9f) && look.text(image, row, 2.1f, 32));
     CHECK(look.number(image, 6) && look.text(image, 6, 0, 4) && !look.text(image, 6, 5, 40));
     CHECK(!look.number(image, 7) && !look.text(image, 7, 0, 40));
 }
@@ -316,6 +324,15 @@ EVE_TEST(text_wrapped_formats_render_pages_and_thumbnails) {
         const auto thumbnail = take(doc.handler->render_thumbnail(doc, 256));
         validate(thumbnail, 256);
         CHECK(thumbnail.width == thumbnail.height && colors(thumbnail, 8) > 3);
+    }
+
+    const Night night;
+    for (const auto& [ext, text] : samples) {
+        const auto doc = openEnglish(std::string(ext), bytes(text));
+        const auto page = pageOf(doc, 0);
+        validate(page.bitmap, 400);
+        const auto corner = pixel(page.bitmap, page.bitmap.width - 2, 2);
+        CHECK(corner[0] + corner[1] + corner[2] < 3 * 96 && colors(page.bitmap, 8) > 3);   // a dark page, still coloured
     }
 }
 

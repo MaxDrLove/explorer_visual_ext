@@ -65,8 +65,8 @@ struct Wrapped {
     bool more{};             // text remains after the last row
 };
 // Breaks `text` (tabs already expanded) into rows of at most `width` cells: at a blank, after `- / \ , ;`, or inside a
-// word too long for a row. A continuation row keeps the indent of the line, and of its list marker. At most `maxRows`
-// rows are planned.
+// word too long for a row. A continuation row is indented by two cells at least, more to keep the indent of the line
+// and to hang under its list marker. At most `maxRows` rows are planned.
 [[nodiscard]] Wrapped wrapRows(View text, size_t width, size_t maxRows);
 // Code with line numbers and syntax colours; `first` is the first visible line. A thumbnail shows the first screenful.
 [[nodiscard]] Result<PreviewPage> codePage(const Document& doc, const Model& model, UINT side, size_t first,

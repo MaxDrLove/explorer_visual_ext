@@ -116,7 +116,7 @@ Wrapped wrapRows(View text, size_t width, size_t maxRows) {
     Wrapped out;
     width = std::max<size_t>(width, 1);
     maxRows = std::max<size_t>(maxRows, 1);
-    const size_t n = text.size(), hang = std::min(hangOf(text), width / 2);
+    const size_t n = text.size(), hang = std::min(std::max<size_t>(hangOf(text), 2), width / 2);
     size_t pos = 0;
     for (;;) {
         const size_t room = out.rows.empty() ? width : width - hang;
