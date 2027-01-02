@@ -38,7 +38,8 @@ public:
         const std::string& tag = node.tag;
         if (skipped(tag) || node.attribute("hidden")) return;
         if (tag == "br") {
-            newline();
+            if (cellDepth_ > 0) space_ = true;   // a cell stays on its row
+            else newline();
             return;
         }
         if (tag == "img") {
@@ -67,13 +68,16 @@ public:
             marker(numbered ? std::format(L"{}. ", counters_.back()++) : std::wstring(L"\u2022 "), std::max(0, listDepth - 1) * 2);
         }
         if (tag == "tr") cells_ = 0;
-        if (tag == "td" || tag == "th") {
+        const bool cell = tag == "td" || tag == "th";
+        if (cell) {
             if (cells_++ > 0) raw(L'\t');
             atLineStart_ = true;
             space_ = false;
+            ++cellDepth_;
         }
         for (const auto& child : node.children)
             if (child) walk(*child, verbatim, depth + 1, listDepth);
+        if (cell) --cellDepth_;
         if (list) {
             counters_.pop_back();
             ordered_.pop_back();
@@ -103,8 +107,13 @@ private:
         out_ += s;
     }
     // Asks for `n` line ends before the next character; nothing is written at the very top or twice over, and a block
-    // that opens right after a list marker ("<li><p>") stays on the marker's line.
+    // that opens right after a list marker ("<li><p>") stays on the marker's line. Inside a table cell the paragraphs
+    // of the cell only follow each other with a space, so that a copied table keeps one row per line.
     void gap(int n) {
+        if (cellDepth_ > 0) {
+            space_ = true;
+            return;
+        }
         if (!afterMarker_) pending_ = std::max(pending_, n);
     }
     void flush() {
@@ -132,6 +141,7 @@ private:
         afterMarker_ = false;
         gap(1);
         flush();
+        if (cellDepth_ > 0 && space_ && !atLineStart_) append(L" ");   // items of a list in a cell share the cell's line
         append(std::wstring(static_cast<size_t>(indent), L' '));
         append(label);
         atLineStart_ = true;   // the text after a marker starts flush, like a line
@@ -162,6 +172,7 @@ private:
     size_t limit_;
     int pending_{};
     int cells_{};
+    int cellDepth_{};
     bool cut_{}, atLineStart_{true}, space_{}, afterMarker_{};
     std::vector<long> counters_;
     std::vector<bool> ordered_;

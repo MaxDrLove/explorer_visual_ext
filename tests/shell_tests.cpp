@@ -1,5 +1,5 @@
 #include "server.h"
-#include <shobjidl.h>
+#include "groups.h"
 #include <servprov.h>
 #include <thumbcache.h>
 #include <propkey.h>
@@ -597,9 +597,11 @@ void registration(HMODULE dll, const wchar_t* filename) {
     THROW_IF_FAILED(add());
     THROW_IF_FAILED(add());
     THROW_HR_IF(E_FAIL, value(expected).empty() || value(foreign) != other);
-    // Native archives are previewed but never get a thumbnail provider or an icon of ours.
+    // Native archives and Windows' own media formats are previewed but never get a thumbnail provider or an icon of ours.
+    std::vector<std::string_view> previewOnly(std::begin(HandlerRegistry::kPreviewOnly), std::end(HandlerRegistry::kPreviewOnly));
+    previewOnly.insert(previewOnly.end(), std::begin(groups::mediaNative), std::end(groups::mediaNative));
     size_t archives = 0;
-    for (const auto ext : HandlerRegistry::kPreviewOnly) {
+    for (const auto ext : previewOnly) {
         if (!config->lookup(ext)) continue;
         ++archives;
         const std::wstring suffix(ext.begin(), ext.end());
@@ -608,6 +610,9 @@ void registration(HMODULE dll, const wchar_t* filename) {
         if (suffix != L".zip") THROW_HR_IF(E_FAIL, !value(suffix + L"\\ShellEx\\{e357fccd-a995-4576-b01f-234630154e96}").empty());
     }
     THROW_HR_IF(E_FAIL, archives == 0 || value(zipThumbnail) != other);
+    // A media format Windows does not thumbnail gets the player and a poster; one it does keeps its own thumbnail.
+    THROW_HR_IF(E_FAIL, value(L".flv\\ShellEx\\{e357fccd-a995-4576-b01f-234630154e96}").empty() || value(std::wstring(L".flv") + preview).empty());
+    THROW_HR_IF(E_FAIL, !value(L".mp4\\ShellEx\\{e357fccd-a995-4576-b01f-234630154e96}").empty() || value(std::wstring(L".mp4") + preview).empty());
     THROW_HR_IF(E_FAIL, !value(L".rs\\ShellEx\\{e357fccd-a995-4576-b01f-234630154e96}").empty());
     THROW_HR_IF(E_FAIL, value(std::wstring(L".css") + preview).empty());
     THROW_HR_IF(E_FAIL, value(std::wstring(L".toml") + preview).empty());
@@ -631,7 +636,7 @@ void registration(HMODULE dll, const wchar_t* filename) {
     THROW_HR_IF(E_FAIL, value(L".yaml") != L"Vendor.Yaml");
     THROW_HR_IF(E_FAIL, value(std::wstring(L".lua") + preview) != genericText);
     THROW_HR_IF(E_FAIL, value(zipThumbnail) != other || !value(std::wstring(L".zip") + preview).empty());
-    for (const auto ext : HandlerRegistry::kPreviewOnly) {
+    for (const auto ext : previewOnly) {
         const std::wstring suffix(ext.begin(), ext.end());
         wil::unique_hkey archive;
         THROW_HR_IF(E_FAIL, suffix != L".zip" && RegOpenKeyExW(classes.get(), suffix.c_str(), 0, KEY_READ, archive.put()) == ERROR_SUCCESS);

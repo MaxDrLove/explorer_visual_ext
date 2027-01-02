@@ -6,6 +6,7 @@
 
 // Krita (.kra), OpenRaster (.ora) and Figma (.fig) files: a ZIP that carries a ready-made preview image and a little
 // metadata. Old Figma files (`fig-kiwi`) and MATLAB figures (MAT-files) share the .fig extension and get a plain card.
+// The same goes for the work files listed in `packaged`: iWork, Sketch, Adobe XD, Procreate, XMind, MuseScore, FreeCAD.
 namespace eve::doc {
 namespace {
 constexpr uint64_t maxDimension = 1'000'000;
@@ -203,6 +204,53 @@ Result<Card> readFigma(const Document& doc, const Package& package) {
     return card;
 }
 
+// Work files that are a ZIP with a picture of the work inside: the first listed entry that decodes is the thumbnail.
+// iWork's "QuickLook" folder, Sketch's "previews", Adobe XD's "preview.png", XMind, MuseScore and FreeCAD's thumbnails.
+struct Packaged {
+    std::string_view extension;
+    std::wstring_view kind;   // English, translated on display
+    Artwork::Kind art;
+    std::array<std::string_view, 4> pictures;
+};
+constexpr Packaged packaged[]{
+    {".pages", L"Apple Pages document", Artwork::Kind::text,
+     {"QuickLook/Thumbnail.jpg", "QuickLook/Thumbnail.png", "preview.jpg", "preview.png"}},
+    {".numbers", L"Apple Numbers spreadsheet", Artwork::Kind::sheet,
+     {"QuickLook/Thumbnail.jpg", "QuickLook/Thumbnail.png", "preview.jpg", "preview.png"}},
+    {".key", L"Apple Keynote presentation", Artwork::Kind::slides,
+     {"QuickLook/Thumbnail.jpg", "QuickLook/Thumbnail.png", "preview.jpg", "preview.png"}},
+    {".sketch", L"Sketch document", Artwork::Kind::drawing, {"previews/preview.png", "previews/preview.jpg", "", ""}},
+    {".xd", L"Adobe XD document", Artwork::Kind::drawing,
+     {"preview.png", "thumbnail.png", "renditions/preview.png", "renditions/thumbnail.png"}},
+    {".procreate", L"Procreate artwork", Artwork::Kind::drawing, {"QuickLook/Thumbnail.png", "QuickLook/Thumbnail.jpg", "", ""}},
+    {".xmind", L"XMind mind map", Artwork::Kind::drawing, {"Thumbnails/thumbnail.png", "", "", ""}},
+    {".mscz", L"MuseScore score", Artwork::Kind::text, {"Thumbnails/thumbnail.png", "", "", ""}},
+    {".fcstd", L"FreeCAD document", Artwork::Kind::drawing, {"thumbnails/Thumbnail.png", "", "", ""}},
+    {".lxf", L"LEGO Digital Designer model", Artwork::Kind::drawing, {"IMAGE100.LIF", "", "", ""}},
+};
+const Packaged* packagedFormat(std::string_view extension) {
+    const auto ext = lower(extension);
+    const auto found = std::ranges::find(packaged, ext, &Packaged::extension);
+    return found == std::end(packaged) ? nullptr : &*found;
+}
+Result<Card> readPackaged(const Document& doc, const Package& package, const Packaged& format) {
+    std::vector<std::string> names;
+    for (const auto name : format.pictures)
+        if (!name.empty()) names.emplace_back(name);
+    Card card;
+    card.heading = tr(doc, format.kind);
+    card.picture = firstPicture(package, names, 2);
+    size_t files = 0;
+    for (const auto& entry : package.entries()) files += !entry.directory;
+    if (!files) return fail("Content does not match extension");
+    card.add(L"Format", card.heading);
+    card.add(L"Files", whole(files));
+    card.addPictureSize(L"Resolution");
+    card.summary = card.heading;
+    card.art = {format.art, iconLabel(doc.extension), {}, 0, 0};
+    return card;
+}
+
 // Figma's own container: "fig-kiwi" (or "fig-jam." for FigJam), a little-endian version, then compressed chunks.
 Card readKiwi(const Document& doc) {
     const auto head = chars(doc.data);
@@ -252,6 +300,7 @@ Result<Card> readZipImage(const Document& doc) {
         if (ext == ".kra") return readKrita(doc, *opened);
         if (ext == ".ora") return readOpenRaster(doc, *opened);
         if (ext == ".fig") return readFigma(doc, *opened);
+        if (const auto* format = packagedFormat(ext)) return readPackaged(doc, *opened, *format);
         return fail("Content does not match extension");
     });
 }

@@ -1353,6 +1353,10 @@ EVE_TEST(document_mobi_rejects_other_content_and_broken_files) {
     putBE(listed, 76, 60000, 2);   // more records than the file has room for
     CHECK(unusable(".mobi", listed));
 
+    // A download cut off inside the first record still shows what the header and the EXTH block hold.
+    auto cutOff = openEnglish(".mobi", Buffer(good.begin(), good.begin() + number(good, 86, 4) - 3));
+    CHECK(detail(take(cutOff.handler->read_properties(cutOff)), L"Author") == L"A. Author");
+
     // A record 0 bigger than the reader accepts.
     Mobi heavy = book;
     heavy.exth.push_back(textRecord(103, std::string(2 * MiB, 'x')));

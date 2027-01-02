@@ -118,7 +118,14 @@ std::string extensionForLanguage(std::string_view language) {
         {"sh", ".sh"}, {"shell", ".sh"}, {"zsh", ".sh"}, {"sql", ".sql"}, {"html", ".html"}, {"css", ".css"}, {"yaml", ".yaml"},
         {"yml", ".yaml"}, {"xml", ".xml"}, {"markdown", ".md"}, {"md", ".md"}, {"php", ".php"}, {"kotlin", ".kt"},
         {"swift", ".swift"}, {"lua", ".lua"}, {"perl", ".pl"}, {"powershell", ".ps1"}, {"pwsh", ".ps1"}, {"matlab", ".m"},
-        {"octave", ".m"}, {"haskell", ".hs"}, {"diff", ".diff"}, {"toml", ".toml"}, {"ini", ".ini"}, {"dockerfile", ".dockerfile"}};
+        {"octave", ".m"}, {"haskell", ".hs"}, {"diff", ".diff"}, {"toml", ".toml"}, {"ini", ".ini"}, {"dockerfile", ".dockerfile"},
+        {"verilog", ".v"}, {"systemverilog", ".sv"}, {"solidity", ".sol"}, {"fortran", ".f90"}, {"pascal", ".pas"},
+        {"delphi", ".pas"}, {"ada", ".ada"}, {"vhdl", ".vhd"}, {"tcl", ".tcl"}, {"awk", ".awk"}, {"coffeescript", ".coffee"},
+        {"coffee", ".coffee"}, {"bicep", ".bicep"}, {"rego", ".rego"}, {"elixir", ".ex"}, {"erlang", ".erl"},
+        {"clojure", ".clj"}, {"ocaml", ".ml"}, {"fsharp", ".fs"}, {"dart", ".dart"}, {"zig", ".zig"}, {"nim", ".nim"},
+        {"groovy", ".groovy"}, {"protobuf", ".proto"}, {"graphql", ".graphql"}, {"terraform", ".tf"}, {"nix", ".nix"},
+        {"cmake", ".cmake"}, {"latex", ".tex"}, {"scss", ".scss"}, {"less", ".less"}, {"jsx", ".jsx"}, {"tsx", ".tsx"},
+        {"objective-c", ".c"}, {"objc", ".c"}, {"glsl", ".glsl"}, {"hlsl", ".hlsl"}, {"cuda", ".cu"}};
     auto name = lowered(trimmed(language));
     if (!name.empty() && name.front() == '.') return name;
     for (const auto& [key, extension] : table)

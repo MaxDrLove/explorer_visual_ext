@@ -60,6 +60,16 @@ class BookDocumentHandler final : public IFormatHandler {
         if (!c) return std::unexpected(c.error());
         return doc::properties(d, **c);
     }
+    // OpenDocument files show their content; a file whose content cannot be read keeps the card of its metadata.
+    Result<PreviewPage> render_preview_page(const Document& d, UINT side, size_t first) const override {
+        if (familyOf(d.extension).value_or(Family::odf) == Family::odf)
+            if (auto page = doc::odfPage(d, side, first); page && *page) return std::move(*page);
+        return IFormatHandler::render_preview_page(d, side, first);
+    }
+    Result<std::wstring> extract_text(const Document& d) const override {
+        if (familyOf(d.extension).value_or(Family::odf) != Family::odf) return IFormatHandler::extract_text(d);
+        return doc::odfPlainText(d);
+    }
 };
 }
 const IFormatHandler& bookDocument() { static BookDocumentHandler h; return h; }

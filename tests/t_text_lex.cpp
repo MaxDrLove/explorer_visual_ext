@@ -641,6 +641,208 @@ EVE_TEST(text_lexer_diff_flavour) {
            {8, L"new", Kind::added}, {9, L"No newline", Kind::comment}, {10, L"Binary", Kind::comment}}}});
 }
 
+EVE_TEST(text_lexer_hardware_and_legacy_languages) {
+    run({
+        {".v",
+         {L"`timescale 1ns/1ps", L"module counter #(parameter N = 8) (input wire clk, output reg [N-1:0] q);",
+          L"  // count up", L"  always @(posedge clk) begin", L"    q <= q + 1;", L"  end",
+          L"  initial $display(\"done %d\", q);", L"endmodule"},
+         {{0, L"timescale", Kind::keyword}, {0, L"1ns", Kind::number}, {1, L"module", Kind::keyword},
+          {1, L"counter", Kind::type}, {1, L"parameter", Kind::keyword}, {1, L"input", Kind::keyword},
+          {1, L"reg", Kind::keyword}, {2, L"// count up", Kind::comment}, {3, L"always", Kind::keyword},
+          {3, L"posedge", Kind::keyword}, {3, L"begin", Kind::keyword}, {4, L"1", Kind::number},
+          {6, L"initial", Kind::keyword}, {6, L"$display", Kind::property}, {6, L"\"done %d\"", Kind::string},
+          {7, L"endmodule", Kind::keyword}}},
+        {".vhd",
+         {L"library ieee;", L"entity counter is",
+          L"  port (clk : in std_logic; q : out std_logic_vector(7 downto 0)); -- outputs", L"end entity;",
+          L"architecture rtl of counter is", L"  signal cnt : unsigned(7 downto 0) := x\"00\";",
+          L"    if rising_edge(clk) then cnt <= cnt + 1; end if;"},
+         {{0, L"library", Kind::keyword}, {1, L"entity", Kind::keyword}, {2, L"port", Kind::keyword},
+          {2, L"std_logic", Kind::type}, {2, L"std_logic_vector", Kind::type}, {2, L"downto", Kind::keyword},
+          {2, L"-- outputs", Kind::comment}, {4, L"architecture", Kind::keyword}, {4, L"of", Kind::keyword},
+          {5, L"signal", Kind::keyword}, {5, L"unsigned", Kind::type}, {5, L"\"00\"", Kind::string},
+          {6, L"rising_edge", Kind::function}, {6, L"then", Kind::keyword}}},
+        {".sol",
+         {L"// SPDX-License-Identifier: MIT", L"pragma solidity ^0.8.20;", L"contract Vault is Ownable {",
+          L"    mapping(address => uint256) public balances;", L"    event Deposit(address indexed from, uint256 amount);",
+          L"    function deposit() external payable {", L"        require(msg.value > 0, \"empty\");"},
+         {{0, L"// SPDX-License-Identifier: MIT", Kind::comment}, {1, L"pragma", Kind::keyword},
+          {1, L"0.8.20", Kind::number}, {2, L"contract", Kind::keyword}, {2, L"Vault", Kind::type},
+          {2, L"is", Kind::keyword}, {3, L"mapping", Kind::keyword}, {3, L"address", Kind::type},
+          {3, L"uint256", Kind::type}, {3, L"public", Kind::keyword}, {4, L"event", Kind::keyword},
+          {4, L"Deposit", Kind::function}, {4, L"indexed", Kind::keyword}, {5, L"function", Kind::keyword},
+          {5, L"deposit", Kind::function}, {5, L"payable", Kind::keyword}, {6, L"require", Kind::keyword},
+          {6, L"msg", Kind::keyword}, {6, L"\"empty\"", Kind::string}}},
+        {".f90",
+         {L"program hello", L"  implicit none", L"  integer :: i, n = 10   ! loop bound", L"  real(kind=8) :: total",
+          L"  do i = 1, n", L"     total = total + 0.5d0", L"  end do", L"  print *, 'Total:', total",
+          L"      WRITE (*,*) 'X'", L"  flag = .true.", L"end program hello"},
+         {{0, L"program", Kind::keyword}, {1, L"implicit", Kind::keyword}, {2, L"integer", Kind::type},
+          {2, L"10", Kind::number}, {2, L"! loop bound", Kind::comment}, {3, L"real", Kind::type},
+          {4, L"do", Kind::keyword}, {5, L"0.5d0", Kind::number}, {6, L"end", Kind::keyword},
+          {7, L"print", Kind::keyword}, {7, L"'Total:'", Kind::string}, {8, L"WRITE", Kind::keyword},
+          {9, L"true", Kind::keyword}}},
+        {".pas",
+         {L"program Demo;", L"uses SysUtils;", L"{ counts to ten }", L"var", L"  I: Integer;",
+          L"  for I := 1 to 10 do // loop", L"    Msg := 'It''s ' + IntToStr(I);", L"  WriteLn(Msg);", L"end."},
+         {{0, L"program", Kind::keyword}, {0, L"Demo", Kind::type}, {1, L"uses", Kind::keyword},
+          {2, L"{ counts to ten }", Kind::comment}, {3, L"var", Kind::keyword}, {4, L"Integer", Kind::type},
+          {5, L"for", Kind::keyword}, {5, L"to", Kind::keyword}, {5, L"10", Kind::number},
+          {5, L"// loop", Kind::comment}, {6, L"'It'", Kind::string}, {6, L"IntToStr", Kind::function},
+          {7, L"WriteLn", Kind::function}, {8, L"end", Kind::keyword}}},
+        {".adb",
+         {L"with Ada.Text_IO; use Ada.Text_IO;", L"procedure Hello is", L"   Count : Integer := 0; -- counter",
+          L"begin", L"   for I in 1 .. 3 loop", L"      Put_Line (\"Hello\");", L"   end loop;"},
+         {{0, L"with", Kind::keyword}, {0, L"use", Kind::keyword}, {1, L"procedure", Kind::keyword},
+          {2, L"Integer", Kind::type}, {2, L"0", Kind::number}, {2, L"-- counter", Kind::comment},
+          {3, L"begin", Kind::keyword}, {4, L"for", Kind::keyword}, {4, L"loop", Kind::keyword},
+          {4, L"3", Kind::number}, {5, L"\"Hello\"", Kind::string}, {6, L"end", Kind::keyword}}},
+    });
+}
+
+EVE_TEST(text_lexer_scripting_and_infrastructure_languages) {
+    run({
+        {".tcl",
+         {L"# greet", L"proc greet {name} {", L"    set msg \"Hello, $name\"", L"    puts $msg",
+          L"    if {[string length $name] > 3} { return 1 }", L"}"},
+         {{0, L"# greet", Kind::comment}, {1, L"proc", Kind::keyword}, {1, L"greet", Kind::function},
+          {2, L"set", Kind::keyword}, {2, L"\"Hello, $name\"", Kind::string}, {3, L"puts", Kind::keyword},
+          {3, L"$msg", Kind::property}, {4, L"if", Kind::keyword}, {4, L"string", Kind::keyword},
+          {4, L"$name", Kind::property}, {4, L"3", Kind::number}}},
+        {".awk",
+         {L"BEGIN { FS = \",\" }", L"# sum the second column", L"{ total += $2; count++ }",
+          L"END { printf \"%d %.2f\\n\", NR, total / count }"},
+         {{0, L"BEGIN", Kind::keyword}, {0, L"FS", Kind::type}, {0, L"\",\"", Kind::string},
+          {1, L"# sum the second column", Kind::comment}, {2, L"$2", Kind::property}, {3, L"END", Kind::keyword},
+          {3, L"printf", Kind::keyword}, {3, L"NR", Kind::type}}},
+        {".coffee",
+         {L"# square a list", L"class Animal extends Base", L"  constructor: (@name) ->",
+          L"  speak: -> console.log \"#{@name} moves\" unless @silent", L"numbers = [1, 2, 3] if true"},
+         {{0, L"# square a list", Kind::comment}, {1, L"class", Kind::keyword}, {1, L"Animal", Kind::type},
+          {1, L"extends", Kind::keyword}, {1, L"Base", Kind::type}, {2, L"@name", Kind::function},
+          {3, L"\"#{@name} moves\"", Kind::string}, {3, L"unless", Kind::keyword}, {4, L"1", Kind::number},
+          {4, L"if", Kind::keyword}, {4, L"true", Kind::keyword}}},
+        {".bicep",
+         {L"param location string = resourceGroup().location", L"@description('Storage name')",
+          L"resource stg 'Microsoft.Storage/storageAccounts@2023-01-01' = {", L"  name: name // account", L"}"},
+         {{0, L"param", Kind::keyword}, {0, L"string", Kind::type}, {0, L"resourceGroup", Kind::function},
+          {1, L"@description", Kind::function}, {1, L"'Storage name'", Kind::string}, {2, L"resource", Kind::keyword},
+          {2, L"'Microsoft.Storage/storageAccounts@2023-01-01'", Kind::string}, {3, L"// account", Kind::comment}}},
+        {".rego",
+         {L"package authz", L"import future.keywords.if", L"default allow := false", L"# admins may do anything",
+          L"allow if {", L"    input.user.role == \"admin\"", L"}"},
+         {{0, L"package", Kind::keyword}, {1, L"import", Kind::keyword}, {2, L"default", Kind::keyword},
+          {2, L"false", Kind::keyword}, {3, L"# admins may do anything", Kind::comment}, {4, L"if", Kind::keyword},
+          {5, L"\"admin\"", Kind::string}}},
+        {".cue",
+         {L"package config", L"port: int & >1024 // lowest", L"name: \"demo\""},
+         {{0, L"package", Kind::keyword}, {1, L"port", Kind::property}, {1, L"int", Kind::type},
+          {1, L"// lowest", Kind::comment}, {2, L"\"demo\"", Kind::string}}},
+        {".service",
+         {L"[Unit]", L"Description=Demo daemon ; note", L"[Service]", L"ExecStart=/usr/bin/demo --port 80"},
+         {{0, L"[Unit]", Kind::heading}, {1, L"Description", Kind::property}, {1, L"; note", Kind::comment},
+          {2, L"[Service]", Kind::heading}, {3, L"ExecStart", Kind::property}}},
+        {".url",
+         {L"[InternetShortcut]", L"URL=https://example.com/docs?page=2"},
+         {{0, L"[InternetShortcut]", Kind::heading}, {1, L"URL", Kind::property},
+          {1, L"https://example.com/docs?page=2", Kind::string}}},
+        {".bashrc",
+         {L"# aliases", L"export PATH=\"$HOME/bin:$PATH\"", L"alias ll='ls -la'"},
+         {{0, L"# aliases", Kind::comment}, {1, L"export", Kind::keyword}, {1, L"\"$HOME/bin:$PATH\"", Kind::string},
+          {2, L"alias", Kind::keyword}, {2, L"'ls -la'", Kind::string}}},
+        {".jsonnet",
+         {L"{", L"  \"name\": \"demo\",", L"  \"ok\": true", L"}"},
+         {{1, L"\"name\"", Kind::property}, {1, L"\"demo\"", Kind::string}, {2, L"true", Kind::keyword}}},
+        {".cppm",
+         {L"export module demo;", L"template <class T> concept small = sizeof(T) < 8;"},
+         {{0, L"export", Kind::keyword}, {1, L"template", Kind::keyword}, {1, L"concept", Kind::keyword}}},
+        {".cr",
+         {L"class Greeter", L"  def hello(name : String)", L"    puts \"Hi #{name}\"  # say hi", L"  end", L"end"},
+         {{0, L"class", Kind::keyword}, {1, L"def", Kind::keyword}, {2, L"puts", Kind::keyword},
+          {2, L"# say hi", Kind::comment}, {3, L"end", Kind::keyword}}},
+        {".elm",
+         {L"module Main exposing (main)", L"-- entry point", L"main = text \"hi\""},
+         {{0, L"module", Kind::keyword}, {1, L"-- entry point", Kind::comment}, {2, L"\"hi\"", Kind::string}}},
+        {".rc",
+         {L"#include \"resource.h\"", L"IDI_MAIN ICON \"app.ico\" // icon"},
+         {{0, L"#include", Kind::keyword}, {1, L"\"app.ico\"", Kind::string}, {1, L"// icon", Kind::comment}}},
+    });
+}
+
+EVE_TEST(text_lexer_covers_every_added_extension) {
+    // Each of these resolves to a real grammar; only the languages without one (.kdl) stay uncoloured.
+    constexpr std::string_view coloured[]{
+        ".es6", ".gs", ".code-workspace", ".sublime-project", ".babelrc", ".eslintrc", ".swcrc", ".avsc", ".arb",
+        ".tfstate", ".jsonnet", ".libsonnet", ".cue", ".ron", ".hjson", ".bicep", ".rego", ".prettierrc", ".stylelintrc",
+        ".clang-format", ".clang-tidy", ".yamllint", ".bzl", ".bazel", ".star", ".wsgi", ".pyx", ".pxd", ".gyp", ".gn",
+        ".cr", ".bashrc", ".zshrc", ".bash_profile", ".zprofile", ".zshenv", ".profile", ".bash_aliases", ".command",
+        ".url", ".hgrc", ".pylintrc", ".flake8", ".pypirc", ".wgetrc", ".curlrc", ".service", ".socket", ".timer", ".sln",
+        ".config", ".jsp", ".asp", ".aspx", ".ascx", ".master", ".cshtml", ".vbhtml", ".razor", ".phtml", ".hbs",
+        ".handlebars", ".mustache", ".twig", ".liquid", ".njk", ".jinja", ".jinja2", ".j2", ".ejs", ".tpl", ".ftl",
+        ".wsdl", ".xib", ".storyboard", ".nuspec", ".opml", ".rdf", ".owl", ".xliff", ".xlf", ".slnx", ".manifest",
+        ".appxmanifest", ".vsixmanifest", ".wxs", ".wxi", ".wixproj", ".proj", ".ruleset", ".pubxml", ".natvis", ".vsct",
+        ".vstemplate", ".dgml", ".edmx", ".wsf", ".hta", ".ps1xml", ".psc1", ".fodt", ".fods", ".fodp", ".fodg", ".eex",
+        ".heex", ".leex", ".drawio", ".pcss", ".postcss", ".c++", ".h++", ".cppm", ".ixx", ".tpp", ".tcc", ".txx", ".rc",
+        ".rc2", ".idl", ".odl", ".csx", ".cake", ".bas", ".vba", ".luau", ".rockspec", ".phps", ".php5", ".php7", ".pod",
+        ".psgi", ".plx", ".psql", ".pgsql", ".plsql", ".tsql", ".hql", ".cql", ".ddl", ".dml", ".geom", ".tesc", ".tese",
+        ".compute", ".fsh", ".vsh", ".glslf", ".glslv", ".cginc", ".hlsli", ".shader", ".usf", ".ush", ".lsp", ".fnl",
+        ".elm", ".purs", ".coffee", ".litcoffee", ".v", ".sv", ".svh", ".vh", ".sol", ".f90", ".f95", ".f03", ".f08", ".f",
+        ".for", ".fpp", ".pas", ".dpr", ".lpr", ".ada", ".adb", ".ads", ".vhd", ".vhdl", ".tcl", ".tk", ".awk", ".nfo",
+        ".diz", ".1st", ".vcf", ".vcs", ".eml", ".mdown", ".mkd", ".mkdn", ".mdwn", ".rmd", ".qmd", ".xhtml", ".xht"};
+    std::string missing;
+    for (const auto ext : coloured)
+        if (!syntax::highlighted(ext)) missing += std::string(ext) + ' ';
+    if (!missing.empty()) throw std::runtime_error("no grammar for: " + missing);
+    CHECK(!syntax::highlighted(".kdl"));
+    CHECK(HandlerRegistry{}.lookup(".kdl") != nullptr);
+}
+
+EVE_TEST(text_lexer_sidecar_and_tool_formats) {
+    run({
+        {".po", {L"# translator note", L"msgid \"Hello\"", L"msgstr \"Bonjour\""},
+         {{0, L"# translator note", Kind::comment}, {1, L"msgid", Kind::keyword}, {1, L"\"Hello\"", Kind::string},
+          {2, L"msgstr", Kind::keyword}}},
+        {".http", {L"### list the users", L"GET https://api.example.com/users HTTP/1.1"},
+         {{0, L"### list the users", Kind::comment}, {1, L"GET", Kind::keyword}}},
+        {".pbxproj", {L"// !$*UTF8*$!", L"objectVersion = 56; /* build */"},
+         {{0, L"// !$*UTF8*$!", Kind::comment}, {1, L"56", Kind::number}, {1, L"/* build */", Kind::comment}}},
+        {".strings", {L"/* Greeting */", L"\"hello\" = \"Hello\";"},
+         {{0, L"/* Greeting */", Kind::comment}, {1, L"\"hello\"", Kind::string}}},
+        {".qml", {L"import QtQuick 2.15", L"Rectangle { width: 100 } // box"},
+         {{0, L"import", Kind::keyword}, {1, L"// box", Kind::comment}}},
+        {".vala", {L"public class Foo : Object { } // demo"}, {{0, L"public", Kind::keyword}, {0, L"// demo", Kind::comment}}},
+        {".csh", {L"set name = world # greet"}, {{0, L"set", Kind::keyword}, {0, L"# greet", Kind::comment}}},
+        {".agda", {L"-- a comment", L"data Bool : Set where"}, {{0, L"-- a comment", Kind::comment}}},
+        {".wat", {L"(module ;; a comment"}, {{0, L";; a comment", Kind::comment}}},
+        {".thrift", {L"struct User { 1: string name } // t"}, {{0, L"// t", Kind::comment}}},
+        {".pssc", {L"@{ SessionType = 'RestrictedRemoteServer' }"}, {{0, L"'RestrictedRemoteServer'", Kind::string}}},
+        {".m3u", {L"#EXTM3U", L"#EXTINF:123,Artist - Title"}, {{0, L"#EXTM3U", Kind::comment}, {1, L"#EXTINF", Kind::comment}}},
+        {".npmignore", {L"# build output", L"dist/"}, {{0, L"# build output", Kind::comment}}},
+    });
+    // Markup sidecars are coloured like the other XML files.
+    constexpr std::string_view markup[]{".xmp", ".aae", ".entitlements", ".msc", ".vcproj", ".ui", ".iml", ".admx", ".gml",
+                                        ".tcx", ".xspf", ".opf", ".ttml", ".smi", ".qrc"};
+    for (const auto ext : markup)
+        CHECK(kind(ext, {L"<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">", L"</x:xmpmeta>"}, 0, L"\"adobe:ns:meta/\"") == Kind::string);
+    constexpr std::string_view coloured[]{".vsconfig", ".asmdef", ".uproject", ".uplugin", ".adm", ".pkgdef", ".pls", ".tscn",
+                                          ".tres", ".inf", ".gitconfig", ".pro", ".pri", ".csh", ".tcsh", ".mof", ".scad",
+                                          ".vapi", ".gvy", ".gsh", ".raku", ".rakumod", ".p6", ".nims", ".nimble", ".idr",
+                                          ".lean", ".sml", ".wast", ".fbs", ".avdl", ".smithy", ".gdshader", ".psrc", ".dtx",
+                                          ".bbl", ".ltx", ".xcconfig", ".textile", ".wiki", ".creole", ".mediawiki", ".ris",
+                                          ".nbib", ".enw", ".sbv", ".nvmrc", ".m3u8", ".rest", ".pot", ".htaccess", ".yarnrc"};
+    std::string missing;
+    for (const auto ext : coloured)
+        if (!syntax::highlighted(ext)) missing += std::string(ext) + ' ';
+    if (!missing.empty()) throw std::runtime_error("no grammar for: " + missing);
+    // The editors and template languages without a grammar are still registered, shown as plain text.
+    for (const std::string_view ext : {".applescript", ".ahk", ".au3", ".vim", ".vimrc", ".haml", ".slim", ".pug", ".jade",
+                                       ".marko", ".tmpl", ".gotmpl", ".pov"}) {
+        CHECK(!syntax::highlighted(ext));
+        CHECK(HandlerRegistry{}.lookup(ext) != nullptr);
+    }
+}
+
 EVE_TEST(text_lexer_state_survives_copy_and_skim) {
     // A copied lexer continues a block comment exactly as the original does, and skim() keeps the carried state.
     const auto& grammar = syntax::grammarFor(".c");

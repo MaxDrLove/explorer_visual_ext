@@ -30,8 +30,9 @@ struct Palm {
 
     [[nodiscard]] std::optional<Range> range(uint64_t index) const {
         if (index >= offsets.size()) return std::nullopt;
-        const uint64_t begin = offsets[index], end = index + 1 < offsets.size() ? offsets[index + 1] : total;
-        if (begin > total || end > total || end < begin) return std::nullopt;
+        // A download cut off inside a record keeps the part that is there; records that start past the end are gone.
+        const uint64_t begin = offsets[index], end = std::min(index + 1 < offsets.size() ? uint64_t{offsets[index + 1]} : total, total);
+        if (begin > total || end < begin) return std::nullopt;
         return Range{begin, end - begin};
     }
     [[nodiscard]] Result<Buffer> read(const IByteStream& stream, uint64_t index, size_t limit) const {

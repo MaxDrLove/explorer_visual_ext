@@ -17,9 +17,9 @@ Kind kindOfMime(std::string_view mime) {
 }
 Kind kindOfExtension(std::string_view extension) {
     const auto ext = lower(extension);
-    if (ext == ".ods") return Kind::sheet;
-    if (ext == ".odp") return Kind::slides;
-    if (ext == ".odg") return Kind::drawing;
+    if (ext == ".ods" || ext == ".ots") return Kind::sheet;
+    if (ext == ".odp" || ext == ".otp") return Kind::slides;
+    if (ext == ".odg" || ext == ".otg") return Kind::drawing;
     return Kind::text;
 }
 std::wstring_view kindName(Kind kind) {

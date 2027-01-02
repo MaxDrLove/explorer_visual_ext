@@ -541,3 +541,97 @@ EVE_TEST(zipimage_fuzz_figma) {
     fuzz(".fig", kiwi(), 24);
     fuzz(".fig", buffer(matlabHeader("MATLAB 5.0 MAT-file, Platform: PCWIN64, Created on: Tue Jan 02 10:11:12 2024")), 24);
 }
+
+// ---- iWork, Sketch, Adobe XD, Procreate, XMind, MuseScore, FreeCAD and LEGO Digital Designer ----------------------
+namespace {
+struct WorkFile {
+    const char* extension;
+    const char* picture;
+    const wchar_t* kind;
+    const wchar_t* french;
+};
+constexpr WorkFile workFiles[]{
+    {".pages", "QuickLook/Thumbnail.png", L"Apple Pages document", L"Document Apple Pages"},
+    {".numbers", "QuickLook/Thumbnail.png", L"Apple Numbers spreadsheet", L"Feuille de calcul Apple Numbers"},
+    {".key", "preview.png", L"Apple Keynote presentation", L"Pr\u00e9sentation Apple Keynote"},
+    {".sketch", "previews/preview.png", L"Sketch document", L"Document Sketch"},
+    {".xd", "renditions/thumbnail.png", L"Adobe XD document", L"Document Adobe XD"},
+    {".procreate", "QuickLook/Thumbnail.png", L"Procreate artwork", L"Illustration Procreate"},
+    {".xmind", "Thumbnails/thumbnail.png", L"XMind mind map", L"Carte mentale XMind"},
+    {".mscz", "Thumbnails/thumbnail.png", L"MuseScore score", L"Partition MuseScore"},
+    {".fcstd", "thumbnails/Thumbnail.png", L"FreeCAD document", L"Document FreeCAD"},
+    {".lxf", "IMAGE100.LIF", L"LEGO Digital Designer model", L"Mod\u00e8le LEGO Digital Designer"},
+};
+Buffer workFile(const WorkFile& work, Entries extra = {}) {
+    Entries entries{{"document.xml", buffer("<document/>")}, {work.picture, solidPng(96, 64, teal)}};
+    for (auto& entry : extra) entries.push_back(std::move(entry));
+    return packZipBytes(entries);
+}
+}
+EVE_TEST(zipimage_work_files_show_their_embedded_picture) {
+    for (const auto& work : workFiles) {
+        const auto file = workFile(work);
+        auto d = openEnglish(work.extension, file);
+        CHECK(d.handler->name() == "ZipImageHandler");
+        CHECK(centreIs(d, teal));
+        const auto p = take(d.handler->read_properties(d));
+        CHECK(p.comment == work.kind);
+        CHECK(detail(p, L"Format") == work.kind);
+        CHECK(detail(p, L"Files") == L"2");
+        CHECK(detail(p, L"Resolution") == L"96 \u00d7 64");
+        validate(take(d.handler->render_preview(d, 256)), 256);
+    }
+}
+EVE_TEST(zipimage_work_files_speak_french) {
+    for (const auto& work : workFiles) {
+        const auto file = workFile(work);
+        auto d = openFrench(work.extension, file);
+        const auto p = take(d.handler->read_properties(d));
+        CHECK(p.comment == work.french);
+        CHECK(detail(p, L"Fichiers") == L"2");
+        CHECK(detail(p, L"R\u00e9solution") == L"96 \u00d7 64");
+    }
+}
+EVE_TEST(zipimage_iwork_prefers_its_jpeg_thumbnail) {
+    const auto file = packZipBytes({{"Index/Document.iwa", buffer("x")},
+                                    {"preview.png", solidPng(64, 64, teal)},
+                                    {"QuickLook/Thumbnail.jpg", solidJpeg(96, 64, 200)}});
+    auto d = openEnglish(".pages", file);
+    const auto image = take(d.handler->render_thumbnail(d, 200));
+    const auto px = pixel(image, image.width / 2, image.height / 2);
+    for (int c = 0; c < 3; ++c) CHECK(px[static_cast<size_t>(c)] >= 190 && px[static_cast<size_t>(c)] <= 210);
+}
+EVE_TEST(zipimage_work_files_without_a_picture_are_a_labelled_card) {
+    for (const auto& work : workFiles) {
+        const auto file = packZipBytes({{"document.xml", buffer("<document/>")}, {"data/notes.txt", buffer("hello")}});
+        auto d = openEnglish(work.extension, file);
+        const auto p = take(d.handler->read_properties(d));
+        CHECK(p.comment == work.kind);
+        CHECK(detail(p, L"Files") == L"2");
+        CHECK(!has(p, L"Resolution"));
+        const auto thumb = take(d.handler->render_thumbnail(d, 128));
+        validate(thumb, 128);
+        CHECK(colors(thumb) > 2);
+        validate(take(d.handler->render_preview(d, 300)), 300);
+    }
+    // A picture that does not decode falls back to the same card.
+    const auto broken = packZipBytes({{"preview.png", buffer("not a PNG, only text padded to look longer than it is")}});
+    auto b = openEnglish(".key", broken);
+    CHECK(take(b.handler->read_properties(b)).comment == L"Apple Keynote presentation");
+    validate(take(b.handler->render_thumbnail(b, 128)), 128);
+}
+EVE_TEST(zipimage_work_files_refuse_other_content) {
+    // Keynote's extension is also used by PEM private keys and Apple's old key stores: none of them is a ZIP.
+    CHECK(refused(".key", buffer("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----\n")));
+    CHECK(refused(".pages", buffer("plain text pretending to be a document")));
+    CHECK(refused(".xd", Buffer(256, std::byte{0x41})));
+    CHECK(refused(".sketch", buffer("PK\x03\x04 but not really a zip, just text")));
+    CHECK(unusable(".xmind", packZip({}, true)));
+    // Formats of the same family do not borrow each other's pictures.
+    CHECK(refused(".mscz", kiwi()));
+}
+EVE_TEST(zipimage_fuzz_work_files) {
+    fuzz(".pages", workFile(workFiles[0], {{"QuickLook/Thumbnail.jpg", solidJpeg(48, 32)}}), 32);
+    fuzz(".sketch", workFile(workFiles[3]), 24, 3);
+    fuzz(".lxf", workFile(workFiles[9]), 24, 5);
+}

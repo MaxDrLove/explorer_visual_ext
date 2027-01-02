@@ -141,6 +141,12 @@ Summary summarise(const Node& root) {
     return summary;
 }
 
+// Markdown under its many extensions; the rest of this handler's files are HTML (or RTF).
+bool isMarkdown(std::string_view extension) noexcept {
+    static constexpr std::string_view names[]{".md", ".markdown", ".mdown", ".mkd", ".mkdn", ".mdwn", ".rmd", ".qmd"};
+    return std::ranges::contains(names, extension);
+}
+
 std::shared_ptr<Model> makeModel(Tree tree, bool markdown) {
     auto model = std::make_shared<Model>();
     model->tree = std::move(tree);
@@ -178,7 +184,7 @@ Result<std::shared_ptr<Model>> modelOf(const Document& doc) {
         tooLong = true;
         bytes = bytes.first(limit);
     }
-    const bool markdown = doc.extension == ".md" || doc.extension == ".markdown";
+    const bool markdown = isMarkdown(doc.extension);
     auto parsed = rtf ? parseRtf(bytes) : markdown ? parseMarkdown(bytes) : parseHtml(bytes);
     if (!parsed) return std::unexpected(parsed.error());
     parsed->truncated = parsed->truncated || tooLong;
@@ -386,7 +392,8 @@ class RichDocumentHandler final : public IFormatHandler {
     std::string_view name() const noexcept override { return "RichDocumentHandler"; }
     bool range_read() const noexcept override { return true; }
     std::span<const std::string_view> extensions() const noexcept override {
-        static constexpr std::string_view list[]{".md", ".markdown", ".html", ".htm", ".rtf"};
+        static constexpr std::string_view list[]{".md", ".markdown", ".mdown", ".mkd", ".mkdn", ".mdwn", ".rmd", ".qmd", ".html",
+                                                 ".htm", ".xhtml", ".xht", ".rtf"};
         return list;
     }
     bool probe(std::string_view extension, Bytes data) const override {

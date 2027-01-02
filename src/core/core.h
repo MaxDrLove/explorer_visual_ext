@@ -76,11 +76,30 @@ struct PreviewLink {
     RECT area;
     std::wstring target;
 };
+// What the player of an audio or video preview is doing. The Preview pane's player writes it into Document::media and the
+// page drawing reads it, so the transport bar always shows the real state.
+enum class PlayerMode { idle, loading, playing, paused, ended, failed };
+struct MediaState {
+    PlayerMode mode = PlayerMode::idle;
+    double position{}, duration{};   // seconds; a duration of 0 is unknown
+    double volume = 1;               // 0..1
+    bool muted{};
+    bool playable = true;            // false when Windows has no decoder for this file, so there is nothing to play
+};
+// The transport controls of a media page, in bitmap pixels (like links). `seek` and `volume` are sliders: a point along
+// the area's width is a fraction of the whole.
+enum class ControlKind { play, seek, volume, mute };
+struct PreviewControl {
+    RECT area;
+    ControlKind kind;
+};
 // One screenful of a scrollable preview. `total == 0` means the content fits or cannot scroll.
 struct PreviewPage {
     Bitmap bitmap;
     size_t first{}, visible{}, total{};
-    std::vector<PreviewLink> links{};   // the links on the page; only the rich document previews have any
+    std::vector<PreviewLink> links{};        // the links on the page; only the rich document previews have any
+    std::vector<PreviewControl> controls{};  // the transport controls of an audio or video page
+    RECT video{};                            // where the live video picture goes (empty: audio or a still page)
 };
 // Only http, https and mailto addresses (at most 2048 characters, no blanks or control characters) are ever opened
 // from a preview; anything else in a document is shown but inert.
@@ -111,8 +130,12 @@ struct Document {
     Language language;
     // Lets a handler keep a parsed structure between the renders of one document (scrolling re-renders).
     mutable std::shared_ptr<void> cache;
+    // A second slot for handlers that keep two models of one document (the card of its metadata and the content).
+    mutable std::shared_ptr<void> content;
     // Set by the Preview pane before each render; handlers that draw rectangular pages read it through pageSize().
     mutable Viewport view;
+    // The player's state for the media handler's transport bar; nothing else reads it.
+    mutable MediaState media;
 };
 // The page a preview is drawn on: the pane's own rectangle when the shell supplied one, otherwise a `side` square.
 // Thumbnails always pass view == 0, so they stay square.
@@ -166,6 +189,10 @@ const IFormatHandler& richDocument();   // .md .markdown .html .htm: formatted, 
 const IFormatHandler& spreadsheet();    // .xlsx .xlsm .xltx .xltm
 const IFormatHandler& dataDump();       // .dat .bin and the binary formats with a header report (PE files, EOT fonts)
 const IFormatHandler& helpFile();       // .chm: compiled HTML Help books (table of contents)
+const IFormatHandler& mediaFile();      // audio and video: poster or cover, facts and the play controls
+const IFormatHandler& googleDocument(); // .gdoc .gsheet .gslides ...: Google Drive's pointer files
+const IFormatHandler& sketchUp();       // .skp: the model's embedded thumbnail
+const IFormatHandler& officeDocument(); // Word and PowerPoint packages: the text, tables, pictures and slides
 // Optional groups: declared always, defined (and registered) only when their CMake option is ON.
 const IFormatHandler& systemCodec();    // ENABLE_EXTRA_CODECS
 const IFormatHandler& rasterExtra();    // ENABLE_EXTRA_CODECS
@@ -198,7 +225,7 @@ public:
     // compiled help books (their table of contents): thumbnails and icons stay Windows' (or the owning application's).
     static constexpr std::string_view kPreviewOnly[]{
         ".zip",".rar",".7z",".tar",".gz",".tgz",".bz2",".tbz2",".xz",".txz",".zst",".tzst",
-        ".cab",".iso",".lzh",".lha",".html",".htm",".rtf",".txt",".ini",".rdp",
+        ".cab",".iso",".lzh",".lha",".html",".htm",".xhtml",".xht",".rtf",".txt",".ini",".rdp",".url",
         ".xlsx",".xlsm",".xltx",".xltm",".dat",".bin",
         ".exe",".dll",".sys",".ocx",".scr",".cpl",".efi",".drv",".eot",".eot_",".chm"
     };
@@ -207,7 +234,7 @@ public:
     // for these extensions (the registration remembers what it replaced and unregistering puts it back). Any other
     // extension only gets a free slot, or one that holds Windows' generic text previewer.
     static constexpr std::string_view kPreviewTakeover[]{
-        ".md",".markdown",".html",".htm",".rtf",".xlsx",".xlsm",".xltx",".xltm",".chm"
+        ".md",".markdown",".html",".htm",".xhtml",".xht",".rtf",".xlsx",".xlsm",".xltx",".xltm",".chm"
     };
     [[nodiscard]] static bool takesOverPreview(std::string_view extension);
     // Extensions whose thumbnail is deliberately taken over from an existing system or third-party

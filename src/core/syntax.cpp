@@ -180,7 +180,8 @@ const std::vector<Entry>& table() {
             g.preproc = true;
             g.attrOpen = L"[[";
             g.attrClose = L"]]";
-            add(L" .h .hh .hpp .hxx .inl .ipp .cc .cpp .cxx .ino ", g);
+            add(L" .h .hh .hpp .hxx .inl .ipp .cc .cpp .cxx .ino .c++ .h++ .cppm .ixx .tpp .tcc .txx .rc .rc2 .idl .odl .mof "
+                L".scad ", g);
             g.keywords = L"__global__ __device__ __host__ __shared__ __constant__ __managed__ __restrict__ __forceinline__ "
                 L"__noinline__ __launch_bounds__ __syncthreads __threadfence __shfl_sync __ldg "
                 L"alignas alignof and asm catch class concept consteval constexpr constinit const_cast co_await "
@@ -216,7 +217,7 @@ const std::vector<Entry>& table() {
                 L"true false null");
             g.pascal = g.preproc = true;
             g.triple = L"\"";
-            add(L" .cs ", g);
+            add(L" .cs .csx .cake .vala .vapi ", g);
         }
         {
             auto g = cLike(L"abstract assert break case catch class const continue default do else enum extends final "
@@ -231,7 +232,7 @@ const std::vector<Entry>& table() {
                 L"goto if implements import in instanceof interface new package return super switch this throw "
                 L"throws trait try while";
             g.triple = L"\"'";
-            add(L" .groovy ", g);
+            add(L" .groovy .gvy .gsh ", g);
             g.keywords = L"as assert break case catch class continue def default do else enum extends finally for "
                 L"goto if implements import in instanceof interface new package return super switch this throw "
                 L"throws trait try while plugins id apply plugin dependencies repositories allprojects subprojects "
@@ -300,13 +301,15 @@ const std::vector<Entry>& table() {
             g.quotes = L"\"'";
             g.multi = L"`|`";
             g.escape = true;
-            add(L" .js .jsx .mjs .cjs .ts .tsx .mts .cts ", g);
+            add(L" .js .jsx .mjs .cjs .ts .tsx .mts .cts .es6 .gs .qml ", g);
         }
         {
             auto g = cLike(L"", L"", L"true false null");
             g.quotes = L"\"'";
             g.colonKeys = true;
-            add(L" .json .jsonl .ndjson .jsonc .json5 .geojson .topojson .webmanifest .har .jsonld .ipynb ", g);
+            add(L" .json .jsonl .ndjson .jsonc .json5 .geojson .topojson .webmanifest .har .jsonld .ipynb .code-workspace "
+                L".sublime-project .sublime-settings .babelrc .eslintrc .swcrc .avsc .arb .tfstate .jsonnet .libsonnet "
+                L".ron .hjson .vsconfig .asmdef .uproject .uplugin ", g);
         }
         {
             auto g = hashLike(L"and as assert async await break class continue def del elif else except finally for "
@@ -315,7 +318,7 @@ const std::vector<Entry>& table() {
                 L"True False None");
             g.triple = L"\"'";
             g.at = g.pascal = true;
-            add(L" .py .pyw .pyi ", g);
+            add(L" .py .pyw .pyi .bzl .bazel .star .wsgi .pyx .pxd .gyp .gypi .gn .gni ", g);
             g = hashLike(L"alias and begin break case class def defined? do else elsif end ensure for if in module "
                 L"next nil not or redo rescue retry return self super then undef unless until when while yield "
                 L"require require_relative include extend prepend attr_accessor attr_reader attr_writer puts print "
@@ -326,7 +329,7 @@ const std::vector<Entry>& table() {
             g.heredoc = 1;
             g.blockOpen = L"=begin";
             g.blockClose = L"=end";
-            add(L" .rb .rbw .ru .rake .gemspec .podspec .rbi .jbuilder .thor ", g);
+            add(L" .rb .rbw .ru .rake .gemspec .podspec .rbi .jbuilder .thor .cr ", g);
             g = cLike(L"abstract and array as break callable case catch class clone const continue declare default "
                 L"do echo else elseif empty extends final finally fn for foreach function global goto if implements "
                 L"include include_once instanceof insteadof interface isset list match namespace new or print "
@@ -336,12 +339,12 @@ const std::vector<Entry>& table() {
             g.comment2 = L"#";
             g.dollar = g.pascal = true;
             g.heredoc = 2;
-            add(L" .php ", g);
+            add(L" .php .phps .php5 .php7 ", g);
             g = hashLike(L"my our local sub if elsif else unless while until for foreach do return last next redo "
                 L"use no package require print say and or not eq ne lt gt le ge cmp qw", L"", L"");
             g.dollar = true;
             g.heredoc = 1;
-            add(L" .pl .pm ", g);
+            add(L" .pl .pm .pod .psgi .plx .raku .rakumod .p6 ", g);
             g = hashLike(L"if else repeat while function for next break in library require", L"",
                 L"TRUE FALSE NULL NA NaN Inf");
             add(L" .r ", g);
@@ -373,7 +376,7 @@ const std::vector<Entry>& table() {
             g.blockOpen = L"#[";
             g.blockClose = L"]#";
             g.nested = true;
-            add(L" .nim ", g);
+            add(L" .nim .nims .nimble ", g);
         }
         {
             auto g = Grammar{};
@@ -383,7 +386,7 @@ const std::vector<Entry>& table() {
             g.blockOpen = L"--[[";
             g.blockClose = L"]]";
             g.multi = L"[[|]]";
-            add(L" .lua ", g);
+            add(L" .lua .luau .rockspec ", g);
             g = Grammar{};
             g.keywords = L"case class data default deriving do else foreign if import in infix infixl infixr instance "
                 L"let module newtype of then type where forall qualified as hiding";
@@ -395,7 +398,7 @@ const std::vector<Entry>& table() {
             g.blockClose = L"-}";
             g.quotes = L"\"";
             g.pascal = g.nested = true;
-            add(L" .hs ", g);
+            add(L" .hs .elm .purs .idr .agda .lean ", g);
             g = Grammar{};
             g.keywords = L"after and andalso band begin bnot bor bsl bsr bxor case catch cond div end fun if let not of "
                 L"or orelse receive rem try when xor";
@@ -416,7 +419,7 @@ const std::vector<Entry>& table() {
             g.quotes = L"\"";
             g.multi = L"\"|\"";   // docstrings run over several lines
             g.hyphen = g.symbols = g.nested = g.escape = g.chars = true;
-            add(L" .clj .cljs .cljc .edn .lisp .el .scm .rkt ", g);
+            add(L" .clj .cljs .cljc .edn .lisp .el .scm .rkt .lsp .fnl .wat .wast ", g);
             g = Grammar{};
             g.keywords = L"abstract and as assert base begin class default delegate do done downcast downto elif else "
                 L"end exception extern finally fixed for fun function global if in inherit inline interface internal "
@@ -444,7 +447,7 @@ const std::vector<Entry>& table() {
             g.blockClose = L"*)";
             g.quotes = L"\"";
             g.nested = g.pascal = true;
-            add(L" .ml .mli ", g);
+            add(L" .ml .mli .sml ", g);
             g = Grammar{};
             g.keywords = L"AddHandler AddressOf Alias And AndAlso As ByRef ByVal Call Case Catch Class Const Continue "
                 L"Dim Do Each Else ElseIf End Enum Event Exit Finally For Friend Function Get Handles If Implements "
@@ -458,7 +461,7 @@ const std::vector<Entry>& table() {
             g.comment1 = L"'";
             g.quotes = L"\"";
             g.fold = true;
-            add(L" .vb .vbs ", g);
+            add(L" .vb .vbs .bas .vba ", g);
             g = cLike(L"align allowzero and anyframe anytype asm async await break catch comptime const continue defer "
                 L"else enum errdefer error export extern fn for if inline noalias nosuspend opaque or orelse packed "
                 L"pub resume return linksection struct suspend switch test threadlocal try union unreachable "
@@ -473,7 +476,7 @@ const std::vector<Entry>& table() {
                 L"double float int32 int64 uint32 uint64 sint32 sint64 fixed32 fixed64 sfixed32 sfixed64 bool string "
                 L"bytes", L"true false");
             g.pascal = true;
-            add(L" .proto ", g);
+            add(L" .proto .thrift .fbs .avdl .smithy ", g);
             g = hashLike(L"query mutation subscription fragment on type interface union enum input scalar directive "
                 L"extend schema implements", L"Int Float String Boolean ID", L"true false null");
             g.triple = L"\"";
@@ -503,7 +506,8 @@ const std::vector<Entry>& table() {
                 L"int2 int3 int4 uint2 uint3 uint4 f32 i32 u32 vec2f vec3f vec4f mat4x4f texture_2d sampler "
                 L"Texture2D SamplerState", L"true false");
             g.preproc = g.at = true;
-            add(L" .glsl .hlsl .wgsl .frag .vert .comp .fx ", g);
+            add(L" .glsl .hlsl .wgsl .frag .vert .comp .fx .geom .tesc .tese .compute .fsh .vsh .glslf .glslv .cginc "
+                L".hlsli .shader .usf .ush .gdshader ", g);
             g = Grammar{};
             g.assembly = 2;
             g.fold = true;
@@ -534,7 +538,7 @@ const std::vector<Entry>& table() {
             g.blockOpen = L"/*";
             g.blockClose = L"*/";
             g.fold = true;
-            add(L" .sql ", g);
+            add(L" .sql .psql .pgsql .plsql .tsql .hql .cql .ddl .dml ", g);
         }
         {
             auto g = hashLike(L"if then elif else fi for while until do done case esac in function select time "
@@ -545,7 +549,8 @@ const std::vector<Entry>& table() {
             g.dollar = g.spaced = true;
             g.heredoc = 1;
             g.quotes = L"\"'`";
-            add(L" .sh .bash .zsh .ksh .envrc ", g);
+            add(L" .sh .bash .zsh .ksh .envrc .bashrc .zshrc .bash_profile .zprofile .zshenv .profile .bash_aliases "
+                L".command .csh .tcsh ", g);
             g = hashLike(L"function end if else switch case for in while begin and or not return break continue set "
                 L"set_color abbr alias echo printf read test string math contains count status command builtin "
                 L"source exit emit argparse functions type", L"", L"true false");
@@ -565,7 +570,7 @@ const std::vector<Entry>& table() {
             add(L" .ps1 .psm1 ", g);
             g.multi = L"";
             g.assign = true;
-            add(L" .psd1 ", g);
+            add(L" .psd1 .pssc .psrc ", g);
             g = flavored(Flavor::batch);
             g.types = L"echo set cd chdir dir copy move del erase type md mkdir rd rmdir pushd popd setlocal endlocal "
                 L"shift start title cls pause choice ver vol assoc ftype path prompt color mode more sort find findstr "
@@ -589,14 +594,23 @@ const std::vector<Entry>& table() {
             add(L" .dockerfile ", g);
             g = hashLike(L"", L"", L"");
             g.spaced = true;
-            add(L" .gitignore .dockerignore .gitattributes ", g);
+            add(L" .gitignore .dockerignore .gitattributes .npmignore .prettierignore .eslintignore .nvmrc .tool-versions "
+                L".mailmap .browserslistrc .yarnrc .htaccess .m3u .m3u8 .pro .pri ", g);
+            g = hashLike(L"GET POST PUT PATCH DELETE HEAD OPTIONS HTTP", L"", L"");
+            add(L" .http .rest ", g);
+            g = hashLike(L"msgid msgid_plural msgstr msgctxt", L"", L"");
+            g.quotes = L"\"";
+            add(L" .po .pot ", g);
+            g = cLike(L"", L"", L"");
+            g.quotes = L"\"";
+            add(L" .pbxproj .xcconfig .strings ", g);
         }
         {
             auto g = flavored(Flavor::yaml);
             g.literals = L"true false null yes no on off True False Null ~";
             g.comment1 = L"#";
             g.spaced = true;
-            add(L" .yaml .yml ", g);
+            add(L" .yaml .yml .prettierrc .stylelintrc .clang-format .clang-tidy .yamllint .sublime-syntax ", g);
             g = flavored(Flavor::ini);
             g.literals = L"true false";
             g.comment1 = L"#";
@@ -606,7 +620,8 @@ const std::vector<Entry>& table() {
             g.comment1 = L"#";
             g.comment2 = L";";
             g.fold = true;
-            add(L" .ini .inf .cfg .conf .editorconfig .gitmodules .gitconfig .npmrc .desktop ", g);
+            add(L" .ini .inf .cfg .conf .editorconfig .gitmodules .gitconfig .npmrc .desktop .url .hgrc .pylintrc .flake8 "
+                L".pypirc .wgetrc .curlrc .service .socket .timer .sln ", g);
             g.comment2 = L"!";
             add(L" .properties ", g);
             g = flavored(Flavor::ini);
@@ -615,7 +630,7 @@ const std::vector<Entry>& table() {
             g.quotes = L"\"'";
             add(L" .env ", g);
             g = flavored(Flavor::markdown);
-            add(L" .md .markdown ", g);
+            add(L" .md .markdown .mdown .mkd .mkdn .mdwn .rmd .qmd ", g);
             g.mdx = true;
             add(L" .mdx ", g);
             add(L" .adoc .asciidoc ", flavored(Flavor::adoc));
@@ -623,7 +638,14 @@ const std::vector<Entry>& table() {
             add(L" .org ", flavored(Flavor::org));
             g = flavored(Flavor::markup);
             add(L" .xaml .csproj .vbproj .fsproj .vcxproj .props .targets .resx .xsd .xsl .xslt .plist .rss .atom "
-                L".kml .gpx .erb ", g);
+                L".kml .gpx .erb .config .jsp .asp .aspx .ascx .master .cshtml .vbhtml .razor .phtml .hbs .handlebars "
+                L".mustache .twig .liquid .njk .jinja .jinja2 .j2 .ejs .tpl .ftl .wsdl .xib .storyboard .nuspec .opml "
+                L".rdf .owl .xliff .xlf .slnx .manifest .appxmanifest .vsixmanifest .wxs .wxi .wixproj .proj .ruleset "
+                L".pubxml .natvis .vsct .vstemplate .dgml .edmx .wsf .hta .ps1xml .psc1 .fodt .fods .fodp .fodg .eex "
+                L".heex .leex .drawio .xhtml .xht .xmp .aae .entitlements .xcscheme .stringsdict .tmlanguage .tmtheme "
+                L".tmsnippet .tmpreferences .msc .cdxml .runsettings .testsettings .vssettings .vcproj .sqlproj .shproj "
+                L".pyproj .njsproj .jsproj .wapproj .qrc .ui .iml .ipr .classpath .admx .adml .mjml .gml .osm .tcx .xspf "
+                L".opf .ncx .musicxml .ttml .dfxp .smi .sami ", g);
             g.sfc = true;
             add(L" .vue .svelte .astro ", g);
             g = flavored(Flavor::css);
@@ -631,7 +653,7 @@ const std::vector<Entry>& table() {
             g.blockOpen = L"/*";
             g.blockClose = L"*/";
             g.dollar = g.hyphen = g.hash = true;
-            add(L" .css ", g);
+            add(L" .css .pcss .postcss ", g);
             g.comment1 = L"//";
             g.at = true;
             add(L" .scss .sass .less ", g);
@@ -639,13 +661,136 @@ const std::vector<Entry>& table() {
             add(L" .diff .patch ", g);
             g = flavored(Flavor::subtitle);
             add(L" .srt .vtt .ass .ssa .sub .lrc ", g);
-            add(L" .tex .latex .sty .cls .ltx ", flavored(Flavor::latex));
+            add(L" .tex .latex .sty .cls .ltx .dtx .bbl ", flavored(Flavor::latex));
             add(L" .bib ", flavored(Flavor::bibtex));
             g = flavored(Flavor::ini);
-            add(L" .ics ", g);
+            add(L" .ics .pls .tscn .tres .adm .pkgdef ", g);
             add(L" .rdp ", flavored(Flavor::rdp));
             add(L" .reg ", flavored(Flavor::reg));
-            add(L" .txt ", flavored(Flavor::prose));
+            add(L" .txt .nfo .diz .1st .vcf .vcs .eml .textile .wiki .creole .mediawiki .ris .nbib .enw .sbv ",
+                flavored(Flavor::prose));
+        }
+        {
+            // Hardware description, smart contract, Fortran, Pascal, Ada and VHDL, Tcl, AWK and CoffeeScript sources, plus
+            // the infrastructure-as-code languages whose files are short and keyword driven.
+            auto g = cLike(L"module endmodule macromodule input output inout wire reg tri supply0 supply1 always always_ff "
+                L"always_comb always_latch initial assign deassign force release begin end if else case casex casez "
+                L"endcase default for foreach while repeat forever do posedge negedge or and not parameter localparam "
+                L"defparam generate endgenerate genvar function endfunction task endtask package endpackage import "
+                L"export interface endinterface modport program endprogram class endclass extends implements new "
+                L"virtual typedef enum struct union packed automatic static const return break continue assert assume "
+                L"cover property endproperty sequence endsequence clocking endclocking fork join join_any join_none "
+                L"wait disable specify endspecify primitive endprimitive table endtable unique priority inside "
+                L"define include ifdef ifndef elsif endif timescale undef default_nettype",
+                L"logic bit byte shortint int longint integer real realtime time shortreal string void event chandle "
+                L"signed unsigned var",
+                L"null");
+            g.dollar = true;
+            g.quotes = L"\"";
+            add(L" .v .sv .svh .vh ", g);
+            g = cLike(L"pragma import contract interface library is abstract function modifier event error struct enum "
+                L"mapping public private internal external view pure payable constant immutable override virtual "
+                L"returns return if else for while do break continue emit require assert revert new delete memory "
+                L"storage calldata using constructor fallback receive indexed anonymous unchecked try catch assembly "
+                L"type transient",
+                L"address bool string bytes byte int uint int8 int16 int32 int64 int128 int256 uint8 uint16 uint32 "
+                L"uint64 uint128 uint256 bytes1 bytes2 bytes4 bytes8 bytes16 bytes32 fixed ufixed",
+                L"true false wei gwei ether seconds minutes hours days weeks this super msg block tx now");
+            g.pascal = true;
+            add(L" .sol ", g);
+            g = Grammar{};
+            g.keywords = L"program endprogram module endmodule submodule subroutine function contains use implicit none "
+                L"if then else elseif endif end do enddo while select case endselect default call return stop exit "
+                L"cycle allocate deallocate allocatable intent in out inout parameter dimension pointer target save "
+                L"public private protected interface endinterface type endtype where endwhere forall endforall print "
+                L"write read open close format external intrinsic only include data common equivalence namelist "
+                L"elemental pure recursive result block endblock associate endassociate procedure generic class "
+                L"abstract extends import";
+            g.types = L"integer real double precision complex character logical";
+            g.literals = L"true false";
+            g.comment1 = L"!";
+            g.fold = true;
+            add(L" .f90 .f95 .f03 .f08 .f .for .fpp ", g);
+            g = Grammar{};
+            g.keywords = L"program unit library uses interface implementation initialization finalization begin end var "
+                L"const type procedure function constructor destructor class record object property private protected "
+                L"public published strict if then else case of for to downto while do repeat until with try except "
+                L"finally raise exit break continue goto label array set file packed inherited override virtual "
+                L"abstract overload reintroduce forward inline is as in not and or xor div mod shl shr out";
+            g.types = L"integer cardinal byte word shortint smallint longint int64 uint64 boolean char widechar ansichar "
+                L"string ansistring widestring shortstring unicodestring real single double extended comp currency "
+                L"pointer variant tobject exception";
+            g.literals = L"true false nil";
+            g.comment1 = L"//";
+            g.blockOpen = L"{";
+            g.blockClose = L"}";
+            g.quotes = L"'";
+            g.fold = g.pascal = true;
+            add(L" .pas .dpr .lpr ", g);
+            g = Grammar{};
+            g.keywords = L"abort abs abstract accept access aliased all and array at begin body case constant declare "
+                L"delay delta digits do else elsif end entry exception exit for function generic goto if in interface "
+                L"is limited loop mod new not null of or others out overriding package pragma private procedure "
+                L"protected raise range record rem renames requeue return reverse select separate some subtype "
+                L"synchronized tagged task terminate then type until use when while with xor";
+            g.types = L"integer natural positive float boolean character string wide_string duration long_integer "
+                L"long_float short_integer";
+            g.literals = L"true false";
+            g.comment1 = L"--";
+            g.quotes = L"\"";
+            g.fold = g.pascal = true;
+            add(L" .ada .adb .ads ", g);
+            g = Grammar{};
+            g.keywords = L"library use entity is port map generic architecture of begin end process signal variable "
+                L"constant type subtype component if then elsif else case when others for loop while generate "
+                L"function procedure return package body in out inout buffer wait until after to downto and or not "
+                L"nand nor xor xnor rem mod abs null open with select assert report severity block configuration "
+                L"exit next register bus";
+            g.types = L"std_logic std_logic_vector std_ulogic std_ulogic_vector bit bit_vector integer natural positive "
+                L"boolean character string real time unsigned signed";
+            g.literals = L"true false";
+            g.comment1 = L"--";
+            g.quotes = L"\"";
+            g.fold = true;
+            add(L" .vhd .vhdl ", g);
+            g = hashLike(L"proc set unset puts if else elseif for foreach while switch break continue return expr incr "
+                L"append lappend lindex llength lsearch lsort lrange lreplace list string regexp regsub format scan "
+                L"array dict namespace variable global upvar uplevel eval source package require provide catch error "
+                L"try finally after vwait bind pack grid place button label entry frame canvas text toplevel wm "
+                L"open close gets read file exit",
+                L"", L"true false");
+            g.dollar = g.spaced = true;
+            g.quotes = L"\"";
+            add(L" .tcl .tk ", g);
+            g = hashLike(L"BEGIN END BEGINFILE ENDFILE if else while for do break continue next nextfile exit return "
+                L"function func delete in getline print printf switch case default",
+                L"NR NF FS OFS ORS RS FILENAME FNR SUBSEP RSTART RLENGTH ENVIRON ARGC ARGV CONVFMT IGNORECASE", L"");
+            g.dollar = true;
+            g.quotes = L"\"";
+            add(L" .awk ", g);
+            g = hashLike(L"if else unless then for in of by when while until loop switch try catch finally throw return "
+                L"break continue class extends super new this and or not is isnt do typeof instanceof delete await "
+                L"yield import export from as default",
+                L"", L"true false yes no on off null undefined NaN Infinity");
+            g.triple = L"\"'";
+            g.at = g.pascal = true;
+            add(L" .coffee .litcoffee ", g);
+            g = cLike(L"param var resource module output targetScope import using type func metadata existing for in if "
+                L"else",
+                L"string int bool object array secure", L"true false null");
+            g.quotes = L"'";
+            g.multi = L"'''|'''";
+            g.at = true;
+            add(L" .bicep ", g);
+            g = hashLike(L"package import default not some in every if else with as contains", L"",
+                L"true false null");
+            g.quotes = L"\"";
+            g.multi = L"`|`";
+            add(L" .rego ", g);
+            g = cLike(L"package import let if for in", L"string int float bool number bytes", L"true false null");
+            g.quotes = L"\"'";
+            g.colonKeys = true;
+            add(L" .cue ", g);
         }
         return v;
     }();
@@ -667,7 +812,9 @@ std::string aliased(std::string ext) {
         {".cuda", ".cu"}, {".haskell", ".hs"}, {".ocaml", ".ml"}, {".fsharp", ".fs"}, {".erlang", ".erl"},
         {".elixir", ".ex"}, {".clojure", ".clj"}, {".terraform", ".tf"}, {".protobuf", ".proto"},
         {".assembly", ".s"}, {".gas", ".s"}, {".emacs-lisp", ".el"}, {".elisp", ".el"}, {".perl", ".pl"},
-        {".bibtex", ".bib"}, {".docker", ".dockerfile"}, {".objective-c", ".c"}};
+        {".bibtex", ".bib"}, {".docker", ".dockerfile"}, {".objective-c", ".c"}, {".verilog", ".v"},
+        {".systemverilog", ".sv"}, {".solidity", ".sol"}, {".fortran", ".f90"}, {".pascal", ".pas"},
+        {".delphi", ".pas"}, {".coffeescript", ".coffee"}};
     for (const auto& [name, extension] : aliases) if (ext == name) return std::string(extension);
     return ext;
 }

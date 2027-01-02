@@ -43,6 +43,14 @@ EVE_TEST(copy_text_html_skips_what_is_not_shown) {
         L"Head\r\n\r\nSome bold text\r\nafter break\r\n\r\nblock\r\n\r\n\u2022 a\r\n\u2022 b\r\n\r\n3. c\r\n4. d\r\n\r\n  keep\r\n    this\r\n\r\npic\r\n\r\n1\t2");
 }
 
+EVE_TEST(copy_text_table_cells_stay_on_their_row) {
+    // Paragraphs, lists and line breaks inside a cell follow each other with a space: a pasted table keeps a row per line.
+    CHECK_EQ(copied(".html",
+        "<table><tr><td><p>one</p><p>two</p></td><td>x<br>y</td></tr>"
+        "<tr><td><ul><li>a</li><li>b</li></ul></td><td><p>z</p></td></tr></table><p>after</p>"),
+        L"one two\tx y\r\n\u2022 a \u2022 b\tz\r\n\r\nafter");
+}
+
 EVE_TEST(copy_text_rtf_keeps_paragraphs) {
     CHECK_EQ(copied(".rtf", R"rtf({\rtf1\ansi First paragraph\par Second one\line with a break\par})rtf"),
              L"First paragraph\r\n\r\nSecond one\r\nwith a break");

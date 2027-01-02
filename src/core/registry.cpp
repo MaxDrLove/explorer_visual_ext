@@ -165,10 +165,14 @@ bool HandlerRegistry::blocked(std::string_view ext) {
     return std::ranges::contains(kWindowsNativeBlocklist, lower(ext));
 }
 bool HandlerRegistry::previewOnly(std::string_view ext) {
-    return std::ranges::contains(kPreviewOnly, lower(ext));
+    const auto e = lower(ext);
+    return std::ranges::contains(kPreviewOnly, e) || std::ranges::contains(groups::mediaNative, e);
 }
 bool HandlerRegistry::takesOverPreview(std::string_view ext) {
-    return std::ranges::contains(kPreviewTakeover, lower(ext));
+    const auto e = lower(ext);
+    // The media player replaces the Windows Media Player previewer, and the OpenDocument family is LibreOffice's.
+    return std::ranges::contains(kPreviewTakeover, e) || std::ranges::contains(groups::mediaFile, e) ||
+           std::ranges::contains(groups::openDocument, e);
 }
 bool HandlerRegistry::overrides(std::string_view ext) {
     return std::ranges::contains(kThumbnailOverrides, lower(ext));
@@ -178,7 +182,7 @@ std::span<const IFormatHandler* const> HandlerRegistry::handlers() {
         &vectorSvg(), &rasterExt(), &rawExif(), &model3D(), &codeText(), &archiveList(), &iconFile(),
         &structuredDoc(), &packedArchive(), &compressedStream(), &zipImage(), &binaryThumb(), &paletteFile(),
         &fontFile(), &dataFile(), &richDocument(), &spreadsheet(),
-        &dataDump(), &helpFile(),
+        &dataDump(), &helpFile(), &mediaFile(), &googleDocument(), &sketchUp(), &officeDocument(),
 #if ENABLE_EXTRA_CODECS
         &systemCodec(), &rasterExtra(), &postScript(), &paintApp(),
 #endif

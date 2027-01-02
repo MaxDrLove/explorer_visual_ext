@@ -57,7 +57,10 @@ target_compile_definitions(visual_core PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LE
   ENABLE_EXTRA_CODECS=$<BOOL:${ENABLE_EXTRA_CODECS}>
   ENABLE_EXTRA_3D=$<BOOL:${ENABLE_EXTRA_3D}> ENABLE_EBOOK=$<BOOL:${ENABLE_EBOOK}>)
 target_link_libraries(visual_core PUBLIC ole32 uuid windowscodecs shlwapi
-  d2d1 dwrite d3d11 dxgi xmllite advapi32 PRIVATE miniz)
+  d2d1 dwrite d3d11 dxgi xmllite advapi32 mfplat mfreadwrite mfuuid delayimp PRIVATE miniz)
+# Media Foundation is absent from Windows N editions: its DLLs load on the first call (media::available() checks first),
+# so the extension itself still loads there.
+target_link_options(visual_core INTERFACE /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll)
 target_precompile_headers(visual_core PRIVATE src/core/core.h)
 # Optional third-party decoders live in cmake/modules/*.cmake (one file per feature, evaluated after visual_core exists).
 file(GLOB MODULE_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/modules/*.cmake")

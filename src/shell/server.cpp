@@ -1,6 +1,8 @@
 #include "server.h"
 #include "folder_page.h"
 #include "graphics.h"
+#include "media.h"
+#include "tools.h"
 #include <shobjidl.h>
 #include <servprov.h>
 #include <thumbcache.h>
@@ -159,6 +161,8 @@ struct PropertyStore final : Provider<IPropertyStore> {
 struct StreamSource : Provider<IPreviewHandler, IOleWindow, IObjectWithSite> {
 protected:
     [[nodiscard]] bool loaded() const noexcept { return doc.has_value(); }
+    // The document being previewed; the window reads and writes its player state (audio and video).
+    [[nodiscard]] Document* document() noexcept { return doc ? &*doc : nullptr; }
     Result<PreviewPage> page(UINT side, const Viewport& view, size_t at) {
         if (const auto hr = ensureDocument(); FAILED(hr)) return fail("The document cannot be opened", hr);
         doc->view = view;
@@ -183,6 +187,7 @@ struct FolderSource : Object<IInitializeWithItem, IPreviewHandler, IOleWindow, I
     } CATCH_RETURN()
 protected:
     [[nodiscard]] bool loaded() const noexcept { return !path_.empty(); }
+    [[nodiscard]] Document* document() noexcept { return nullptr; }
     Result<PreviewPage> page(UINT side, const Viewport& view, size_t at) {
         auto registry = HandlerRegistry::configured();
         if (!registry) return std::unexpected(registry.error());
@@ -210,6 +215,20 @@ struct PreviewWindow : Source {
     bool dragging{};
     std::vector<PreviewLink> links;       // hyperlinks of the current page, in the pixels of its bitmap
     std::wstring pressed;                 // the link under the mouse button while it is held down
+    // Audio and video pages (MediaHandler): transport controls, live frames and the engine that plays the file.
+    static constexpr UINT_PTR playTimer = 3;
+    static constexpr UINT mediaMessage = WM_APP + 7;   // posted by the media engine's threads when its state changes
+    enum class Grab : uint8_t { none, seek, volume };
+    std::vector<PreviewControl> controls;   // the page's transport controls, in the pixels of its bitmap
+    RECT videoArea{};                       // where live frames go, in the same pixels; empty for audio and still pages
+    std::unique_ptr<media::Player> player;  // created by the first press of Play
+    std::optional<Bitmap> live;             // the newest video frame, as large as videoArea
+    bool liveValid{};                       // `live` holds a decoded frame
+    Grab grab{};                            // the slider being dragged
+    ULONGLONG grabbedAt{};                  // when the page was last redrawn for a drag
+    PlayerMode shownMode{PlayerMode::idle};
+    long long shownSecond{-1};              // the second and the mode the page was last drawn for
+    std::optional<double> pendingSeek;      // where to jump once the engine knows the length of the file
     ~PreviewWindow() noexcept override { Unload(); }
 
     // Pages of the handlers that do not use the pane's rectangle are squares, so the shorter side decides the resolution.
@@ -235,20 +254,43 @@ struct PreviewWindow : Source {
     [[nodiscard]] int thumbLength(int length) const noexcept {
         return std::clamp(static_cast<int>(double(length) * double(visible) / double(total)), std::min(24, length), length);
     }
-    // The link under a point of the window, if any. The bitmap is stretched over the window while a resize settles, so
-    // the point is mapped back into bitmap pixels first.
-    [[nodiscard]] const PreviewLink* linkAt(POINT point) const noexcept {
-        if (links.empty() || !image || !image->width || !image->height || !child) return nullptr;
+    // A point of the window as a point of the page's bitmap; nothing when it is outside the page. The bitmap is stretched
+    // over the window while a resize settles, so the point is mapped back into bitmap pixels.
+    [[nodiscard]] std::optional<POINT> inBitmap(POINT point) const noexcept {
+        if (!image || !image->width || !image->height || !child) return std::nullopt;
         RECT client{};
         GetClientRect(child, &client);
         const RECT area = destination(client);
         const int width = area.right - area.left, height = area.bottom - area.top;
         if (width <= 0 || height <= 0 || point.x < area.left || point.x >= area.right || point.y < area.top || point.y >= area.bottom)
-            return nullptr;
-        const POINT inBitmap{static_cast<LONG>(int64_t(point.x - area.left) * image->width / width),
-                             static_cast<LONG>(int64_t(point.y - area.top) * image->height / height)};
-        const auto hit = std::ranges::find_if(links, [&](const PreviewLink& link) { return PtInRect(&link.area, inBitmap) != FALSE; });
+            return std::nullopt;
+        return POINT{static_cast<LONG>(int64_t(point.x - area.left) * image->width / width),
+                     static_cast<LONG>(int64_t(point.y - area.top) * image->height / height)};
+    }
+    // The link under a point of the window, if any.
+    [[nodiscard]] const PreviewLink* linkAt(POINT point) const noexcept {
+        if (links.empty()) return nullptr;
+        const auto at = inBitmap(point);
+        if (!at) return nullptr;
+        const auto hit = std::ranges::find_if(links, [&](const PreviewLink& link) { return PtInRect(&link.area, *at) != FALSE; });
         return hit == links.end() ? nullptr : &*hit;
+    }
+    // The transport control under a point of the window; the first in the page's list wins (the video area comes last).
+    [[nodiscard]] const PreviewControl* controlAt(POINT point) const noexcept {
+        if (controls.empty()) return nullptr;
+        const auto at = inBitmap(point);
+        if (!at) return nullptr;
+        const auto hit = std::ranges::find_if(controls, [&](const PreviewControl& control) { return PtInRect(&control.area, *at) != FALSE; });
+        return hit == controls.end() ? nullptr : &*hit;
+    }
+    // A rectangle of the page's bitmap in the pixels of the window.
+    [[nodiscard]] RECT toClient(const RECT& r) const noexcept {
+        RECT client{};
+        GetClientRect(child, &client);
+        const RECT area = destination(client);
+        const double sx = double(area.right - area.left) / image->width, sy = double(area.bottom - area.top) / image->height;
+        return {area.left + std::lround(r.left * sx), area.top + std::lround(r.top * sy), area.left + std::lround(r.right * sx),
+                area.top + std::lround(r.bottom * sy)};
     }
     // The pane's hooks for opening links and copying text: the site's own when it offers them (tests), else the system's.
     [[nodiscard]] wil::com_ptr<IPreviewActions> actions() const noexcept try {
@@ -288,6 +330,246 @@ struct PreviewWindow : Source {
         log("Copying failed");
         return false;
     }
+    // ---- audio and video ----------------------------------------------------------------------------------------------
+    // The media handler draws the transport bar from Document::media; these functions change that state and redraw.
+    void refresh() noexcept try {
+        if (!this->loaded() || !image) return;
+        if (SUCCEEDED(render(first)) && child) InvalidateRect(child, nullptr, FALSE);
+    } catch (...) {
+        log("Redrawing the player failed");
+    }
+    void startTimer() const noexcept {
+        if (child) SetTimer(child, playTimer, live ? 33 : 200, nullptr);
+    }
+    // Opens the player on the first use. A file it cannot open leaves the page in its "cannot be played" state.
+    [[nodiscard]] bool ensurePlayer() noexcept try {
+        if (player) return true;
+        Document* d = this->document();
+        if (!d || !child) return false;
+        const auto giveUp = [&](const ExtError& error) {
+            log(error.message.c_str());
+            d->media.mode = PlayerMode::failed;
+            refresh();
+            return false;
+        };
+        auto share = media::shareOf(*d);
+        if (!share) return giveUp(share.error());
+        const HWND window = child;
+        auto opened = media::Player::open(*share, L"media" + widen(d->extension),
+                                          {.video = media::hasVideo(*d), .notify = [window] { PostMessageW(window, mediaMessage, 0, 0); }});
+        if (!opened) return giveUp(opened.error());
+        player = std::move(*opened);
+        d->media.mode = PlayerMode::loading;
+        player->setVolume(d->media.volume);
+        player->setMuted(d->media.muted);
+        return true;
+    } catch (...) {
+        log("Starting the player failed");
+        return false;
+    }
+    // Remembers the current video picture as the one the page shows while nothing plays.
+    void keepLive() noexcept try {
+        Document* d = this->document();
+        if (!d || !live || !liveValid) return;
+        auto copy = dib(live->width, live->height);
+        std::memcpy(copy.bits, live->bits, size_t{live->width} * live->height * 4);
+        media::keepStill(*d, std::move(copy));
+    } catch (...) {
+        log("Keeping the video picture failed");
+    }
+    void paintLive(HDC dc, const RECT& to) const noexcept {
+        if (!live || !liveValid || to.right <= to.left || to.bottom <= to.top) return;
+        wil::unique_hdc source(CreateCompatibleDC(dc));
+        if (!source) return;
+        const auto old = SelectObject(source.get(), live->handle.get());
+        SetStretchBltMode(dc, COLORONCOLOR);
+        StretchBlt(dc, to.left, to.top, to.right - to.left, to.bottom - to.top, source.get(), 0, 0, static_cast<int>(live->width),
+                   static_cast<int>(live->height), SRCCOPY);
+        SelectObject(source.get(), old);
+    }
+    // A new video frame goes straight to the window: the page around it has not changed.
+    void blitLive() const noexcept {
+        if (!child || !image || !live || !liveValid) return;
+        if (const HDC dc = GetDC(child)) {
+            paintLive(dc, toClient(videoArea));
+            ReleaseDC(child, dc);
+        }
+    }
+    // Follows the engine: position, length and mode into the page state, new frames onto the screen, and a redraw when
+    // the second or the mode changed. Runs from the timer and whenever the engine reports something.
+    void tick() noexcept try {
+        Document* d = this->document();
+        if (!player || !d || !child) return;
+        auto& state = d->media;
+        const PlayerMode mode = player->mode();
+        const double length = player->duration();
+        if (length > 0) state.duration = length;
+        if (pendingSeek && length > 0 && mode != PlayerMode::failed) {
+            player->seek(*pendingSeek);
+            state.position = *pendingSeek;
+            pendingSeek.reset();
+        }
+        if (grab != Grab::seek && !pendingSeek) state.position = player->position();
+        bool redraw = false;
+        if (live && (mode == PlayerMode::playing || mode == PlayerMode::paused) && player->frame(*live)) {
+            liveValid = true;
+            if (mode == PlayerMode::playing) {
+                blitLive();
+            } else {
+                keepLive();   // a new picture while paused: a jump has finished
+                redraw = true;
+            }
+        }
+        if (shownMode == PlayerMode::playing && mode != PlayerMode::playing && mode != PlayerMode::loading) {
+            keepLive();   // playing has stopped: the last frame stays on the page
+            redraw = true;
+        }
+        state.mode = mode;
+        const auto second = static_cast<long long>(state.position);
+        if (mode != shownMode || second != shownSecond) redraw = true;
+        shownMode = mode;
+        shownSecond = second;
+        if (mode == PlayerMode::playing || mode == PlayerMode::loading) startTimer();
+        else KillTimer(child, playTimer);
+        if (redraw) refresh();
+    } catch (...) {
+        log("Following the player failed");
+    }
+    void togglePlay() noexcept {
+        Document* d = this->document();
+        if (!d || !d->media.playable || d->media.mode == PlayerMode::failed) return;
+        const bool fresh = !player;
+        if (!ensurePlayer()) return;
+        if (!fresh) {
+            // A finished file starts again; a file that is still loading stops loading into playback.
+            if (player->mode() == PlayerMode::playing || player->mode() == PlayerMode::loading) player->pause();
+            else player->play();
+        }
+        startTimer();
+        tick();
+    }
+    void seekTo(double seconds) noexcept {
+        Document* d = this->document();
+        if (!d || !d->media.playable || !ensurePlayer()) return;
+        pendingSeek = std::max(0.0, seconds);
+        startTimer();
+        tick();
+    }
+    void toggleMute() noexcept {
+        Document* d = this->document();
+        if (!d) return;
+        d->media.muted = !d->media.muted;
+        if (player) player->setMuted(d->media.muted);
+        refresh();
+    }
+    void setVolume(double volume, bool redraw = true) noexcept {
+        Document* d = this->document();
+        if (!d) return;
+        d->media.volume = std::clamp(volume, 0.0, 1.0);
+        d->media.muted = false;
+        if (player) {
+            player->setVolume(d->media.volume);
+            player->setMuted(false);
+        }
+        if (redraw) refresh();
+    }
+    void skip(double seconds) noexcept {
+        Document* d = this->document();
+        if (!d || !d->media.playable) return;
+        double target = d->media.position + seconds;
+        if (d->media.duration > 0) target = std::min(target, d->media.duration);
+        d->media.position = std::max(0.0, target);
+        seekTo(d->media.position);
+        refresh();
+    }
+    // A point of the window along a slider, as a fraction of its length; the pointer may leave the slider while dragging.
+    [[nodiscard]] double fractionAt(const PreviewControl& control, int x) const noexcept {
+        RECT client{};
+        GetClientRect(child, &client);
+        const RECT area = destination(client);
+        const int width = area.right - area.left;
+        if (width <= 0 || !image) return 0;
+        const double atBitmap = double(x - area.left) * image->width / width;
+        const double length = std::max<double>(1, control.area.right - control.area.left);
+        return std::clamp((atBitmap - control.area.left) / length, 0.0, 1.0);
+    }
+    // Moves the grabbed slider to the pointer; letting go (`finish`) makes a jump happen.
+    void dragTo(int x, bool finish = false) noexcept {
+        Document* d = this->document();
+        if (!d || grab == Grab::none) return;
+        const auto kind = grab == Grab::seek ? ControlKind::seek : ControlKind::volume;
+        const auto slider = std::ranges::find(controls, kind, &PreviewControl::kind);
+        if (slider == controls.end()) return;
+        const double fraction = fractionAt(*slider, x);
+        const auto now = GetTickCount64();
+        const bool redraw = finish || now - grabbedAt >= 33;   // about 30 redraws a second while dragging
+        if (grab == Grab::seek) {
+            if (d->media.duration <= 0) return;
+            d->media.position = fraction * d->media.duration;
+            if (finish) seekTo(d->media.position);
+        } else {
+            setVolume(fraction, false);
+        }
+        if (redraw) {
+            grabbedAt = now;
+            refresh();
+        }
+    }
+    void press(const PreviewControl& control, POINT at) noexcept {
+        const ControlKind kind = control.kind;   // the page is redrawn below, which replaces the control list
+        switch (kind) {
+        case ControlKind::play: togglePlay(); break;
+        case ControlKind::mute: toggleMute(); break;
+        case ControlKind::seek:
+        case ControlKind::volume:
+            grab = kind == ControlKind::seek ? Grab::seek : Grab::volume;
+            SetCapture(child);
+            dragTo(at.x);
+            break;
+        }
+    }
+    bool mediaKey(WPARAM code) noexcept {
+        if (controls.empty() || (GetKeyState(VK_CONTROL) & 0x8000) || (GetKeyState(VK_MENU) & 0x8000)) return false;
+        switch (code) {
+        case VK_SPACE: togglePlay(); return true;
+        case VK_LEFT: skip(-5); return true;
+        case VK_RIGHT: skip(5); return true;
+        case VK_UP:
+            if (const Document* d = this->document()) setVolume(d->media.volume + 0.1);
+            return true;
+        case VK_DOWN:
+            if (const Document* d = this->document()) setVolume(d->media.volume - 0.1);
+            return true;
+        case 'M': toggleMute(); return true;
+        default: return false;
+        }
+    }
+    // Stops playback and frees the engine; it must go before the document, whose stream it reads.
+    void stopMedia() noexcept try {
+        if (child) KillTimer(child, playTimer);
+        player.reset();
+        live.reset();
+        liveValid = false;
+        controls.clear();
+        videoArea = {};
+        grab = Grab::none;
+        pendingSeek.reset();
+        shownMode = PlayerMode::idle;
+        shownSecond = -1;
+    } catch (...) {
+        log("Stopping the player failed");
+    }
+    void setVideoArea(const RECT& area) {
+        videoArea = area;
+        const LONG width = area.right - area.left, height = area.bottom - area.top;
+        if (width <= 0 || height <= 0) {
+            live.reset();
+            liveValid = false;
+        } else if (!live || live->width != static_cast<UINT>(width) || live->height != static_cast<UINT>(height)) {
+            live.emplace(dib(static_cast<UINT>(width), static_cast<UINT>(height)));
+            liveValid = false;
+        }
+    }
     HRESULT render(size_t at) {
         const auto target = wanted();
         const auto now = view();
@@ -299,6 +581,8 @@ struct PreviewWindow : Source {
         visible = page->visible;
         total = page->total;
         links = std::move(page->links);
+        controls = std::move(page->controls);
+        setVideoArea(page->video);
         image.emplace(std::move(page->bitmap));
         return S_OK;
     }
@@ -317,6 +601,7 @@ struct PreviewWindow : Source {
     }
     bool key(WPARAM code) noexcept {
         if (code == 'C' && (GetKeyState(VK_CONTROL) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000)) return copy();
+        if (mediaKey(code)) return true;
         if (!scrollable()) return false;
         const long long page = std::max<long long>(1, static_cast<long long>(visible) - 1);
         switch (code) {
@@ -372,6 +657,8 @@ struct PreviewWindow : Source {
                                 {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA})) log("AlphaBlend failed");
                 SelectObject(src.get(), old);
             } else log("CreateCompatibleDC failed");
+            // Frames are live while the file plays; otherwise the page itself shows the poster or the last picture.
+            if (player && player->mode() == PlayerMode::playing) paintLive(target, toClient(videoArea));
             paintScroll(target, area);
         }
         if (canvas) {
@@ -449,13 +736,15 @@ struct PreviewWindow : Source {
                     // Like a browser link, it opens when the button is released over the same link.
                     self->pressed = link->target;
                     SetCapture(hwnd);
+                } else if (const auto* control = self->controlAt(at)) {
+                    self->press(*control, at);
                 }
             }
             return 0;
         case WM_SETCURSOR:
             if (LOWORD(l) == HTCLIENT && !self->dragging) {
                 POINT at{};
-                if (GetCursorPos(&at) && ScreenToClient(hwnd, &at) && self->linkAt(at)) {
+                if (GetCursorPos(&at) && ScreenToClient(hwnd, &at) && (self->linkAt(at) || self->controlAt(at))) {
                     SetCursor(LoadCursorW(nullptr, IDC_HAND));
                     return TRUE;
                 }
@@ -463,12 +752,17 @@ struct PreviewWindow : Source {
             break;
         case WM_MOUSEMOVE:
             if (self->dragging) self->drag(GET_Y_LPARAM(l));
+            else if (self->grab != Grab::none) self->dragTo(GET_X_LPARAM(l));
             break;
         case WM_LBUTTONUP: {
-            const bool captured = self->dragging || !self->pressed.empty();
+            const bool captured = self->dragging || !self->pressed.empty() || self->grab != Grab::none;
             const std::wstring target = std::move(self->pressed);
             self->pressed.clear();
             self->dragging = false;
+            if (self->grab != Grab::none) {
+                self->dragTo(GET_X_LPARAM(l), true);
+                self->grab = Grab::none;
+            }
             if (captured) ReleaseCapture();
             if (!target.empty()) {
                 const auto* link = self->linkAt({GET_X_LPARAM(l), GET_Y_LPARAM(l)});
@@ -478,6 +772,7 @@ struct PreviewWindow : Source {
         }
         case WM_CAPTURECHANGED:
             self->dragging = false;
+            self->grab = Grab::none;
             self->pressed.clear();
             break;
         case WM_TIMER:
@@ -488,7 +783,14 @@ struct PreviewWindow : Source {
                 }
                 return 0;
             }
+            if (w == playTimer) {
+                self->tick();
+                return 0;
+            }
             break;
+        case mediaMessage:
+            self->tick();
+            return 0;
         }
         return DefSubclassProc(hwnd, msg, w, l);
     } catch (...) {
@@ -551,6 +853,7 @@ struct PreviewWindow : Source {
     HRESULT STDMETHODCALLTYPE Unload() noexcept override try {
         logf("Unload");
         HRESULT result = S_OK;
+        stopMedia();
         if (child) {
             KillTimer(child, resizeTimer);
             RemoveWindowSubclass(child, event, 1);

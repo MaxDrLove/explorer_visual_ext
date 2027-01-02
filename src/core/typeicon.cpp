@@ -146,7 +146,24 @@ UINT iconColor(std::string_view handler, std::string_view extension) {
     if (handler == "ArchiveListHandler" || handler == "PackedArchiveHandler" || handler == "CompressedStreamHandler")
         return 0xd69e2e;
     if (handler == "ComicBookHandler") return 0xd9485f;
-    if (handler == "BookDocumentHandler") return 0x3b7dd8;
+    if (handler == "BookDocumentHandler") {
+        // LibreOffice's four apps keep their own colours; e-books share one.
+        if (extension == ".odt" || extension == ".ott" || extension == ".odm") return 0x2a6099;
+        if (extension == ".ods" || extension == ".ots") return 0x18a303;
+        if (extension == ".odp" || extension == ".otp") return 0xd15c1b;
+        if (extension == ".odg" || extension == ".otg") return 0xbf8a00;
+        return 0x3b7dd8;
+    }
+    if (handler == "OfficeDocumentHandler") return extension.starts_with(".d") ? 0x2b579a : 0xd24726;   // Word blue, PowerPoint red
+    if (handler == "GoogleDocumentHandler") {
+        if (extension == ".gsheet" || extension == ".gtable") return 0x0f9d58;
+        if (extension == ".gslides") return 0xf4b400;
+        if (extension == ".gdraw" || extension == ".gmap" || extension == ".gjam") return 0xdb4437;
+        if (extension == ".gform") return 0x7248b9;
+        return 0x4285f4;
+    }
+    if (handler == "SketchUpHandler") return 0xd9402f;
+    if (handler == "MediaHandler") return 0xa23fd0;
     if (handler == "PaletteHandler") return 0xe0559a;
     if (handler == "FontFileHandler") return 0x5c6bc0;
     if (handler == "DataFileHandler") return 0x00897b;
@@ -158,16 +175,33 @@ UINT iconColor(std::string_view handler, std::string_view extension) {
     const auto among = [&](std::string_view list) { return list.contains(key); };
     if (among(" .json .jsonl .ndjson .jsonc .json5 .geojson .topojson .webmanifest .har .jsonld .ipynb .yaml .yml "
               ".toml .csv .tsv .xaml .csproj .vbproj .fsproj .vcxproj .props .targets .resx .xsd .xsl .xslt .plist "
-              ".rss .atom .kml .gpx .ics .reg "))
+              ".rss .atom .kml .gpx .ics .reg .code-workspace .sublime-project .sublime-settings .babelrc .eslintrc "
+              ".swcrc .avsc .arb .tfstate .jsonnet .libsonnet .cue .ron .hjson .kdl .config .manifest .wsdl .xib "
+              ".storyboard .nuspec .opml .rdf .owl .xliff .xlf .slnx .appxmanifest .vsixmanifest .wxs .wxi .wixproj "
+              ".proj .ruleset .pubxml .natvis .vsct .vstemplate .dgml .edmx .ps1xml .psc1 .drawio .fodt .fods .fodp "
+              ".fodg .xmp .aae .entitlements .xcscheme .stringsdict .tmlanguage .tmtheme .tmsnippet .tmpreferences .msc "
+              ".cdxml .runsettings .testsettings .vssettings .vcproj .sqlproj .shproj .pyproj .njsproj .jsproj .wapproj "
+              ".qrc .ui .iml .ipr .classpath .admx .adml .mjml .gml .osm .tcx .xspf .opf .ncx .musicxml .ttml .dfxp .smi "
+              ".sami .vsconfig .asmdef .uproject .uplugin "))
         return 0xc08a00;
-    if (among(" .css .scss .sass .less .vue .svelte .astro .js .jsx .mjs .cjs .ts .tsx .mts .cts "))
+    if (among(" .css .scss .sass .less .vue .svelte .astro .js .jsx .mjs .cjs .ts .tsx .mts .cts .pcss .postcss .es6 "
+              ".gs .coffee .litcoffee .jsp .asp .aspx .ascx .master .cshtml .vbhtml .razor .phtml .hbs .handlebars "
+              ".mustache .twig .liquid .njk .jinja .jinja2 .j2 .ejs .tpl .ftl .eex .heex .leex .wsf .hta .xhtml .xht "))
         return 0xe4572e;
-    if (among(" .sh .bash .zsh .ksh .envrc .ps1 .psm1 .psd1 .bat .cmd .vbs "))
+    if (among(" .sh .bash .zsh .ksh .envrc .ps1 .psm1 .psd1 .bat .cmd .vbs .fish .bashrc .zshrc .bash_profile "
+              ".zprofile .zshenv .profile .bash_aliases .command .awk .tcl .tk .csh .tcsh .pssc .psrc .ahk .au3 "
+              ".applescript "))
         return 0x4b5563;
-    if (among(" .md .markdown .mdx .rst .adoc .asciidoc .tex .latex .sty .cls .bib .srt .vtt "))
+    if (among(" .md .markdown .mdx .rst .adoc .asciidoc .tex .latex .sty .cls .bib .srt .vtt .mdown .mkd .mkdn .mdwn "
+              ".rmd .qmd .nfo .diz .1st .eml .vcf .vcs .textile .wiki .creole .mediawiki .ris .nbib .enw .sbv .dtx "
+              ".bbl .ltx "))
         return 0x2f6fdb;
     if (among(" .cfg .conf .properties .editorconfig .gitignore .gitattributes .gitmodules .dockerignore .npmrc "
-              ".env .desktop .tf .tfvars .hcl .nix .gradle .mk .dockerfile .cmake "))
+              ".env .desktop .tf .tfvars .hcl .nix .gradle .mk .dockerfile .cmake .hgrc .pylintrc .flake8 .pypirc "
+              ".wgetrc .curlrc .service .socket .timer .sln .url .prettierrc .stylelintrc .clang-format .clang-tidy "
+              ".yamllint .sublime-syntax .bicep .rego .bzl .bazel .star .gyp .gypi .gn .gni .adm .pkgdef .pls .tscn "
+              ".tres .inf .gitconfig .npmignore .prettierignore .eslintignore .nvmrc .tool-versions .mailmap "
+              ".browserslistrc .yarnrc .htaccess .m3u .m3u8 .pro .pri .po .pot .pbxproj .xcconfig .strings .http .rest "))
         return 0x6b7a8c;
     if (among(" .diff .patch ")) return 0x2e9e4f;
     return 0x4f5bd5;
