@@ -69,6 +69,10 @@ EVE_TEST(coverage_extensions_belong_to_one_handler) {
         for (const auto ext : handler->extensions()) {
             CHECK(ext.size() > 1 && ext.front() == '.');
             CHECK(std::ranges::none_of(ext, [](char c) { return c >= 'A' && c <= 'Z'; }));
+            // The characters scripts/register.ps1 accepts in an extension; anything else would address another registry key.
+            CHECK(std::ranges::all_of(ext.substr(1), [](char c) {
+                return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '+' || c == '-';
+            }));
             CHECK(seen.insert(std::string(ext)).second);
             CHECK(!HandlerRegistry::blocked(ext));
         }

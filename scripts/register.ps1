@@ -23,7 +23,8 @@ foreach ($handler in $handlers) {
         throw (Get-Message 'Invalid handler descriptor.')
     }
     foreach ($ext in $handler.Value) {
-        if ($ext -notmatch '^\.[a-z0-9_]+$' -or $ext -in $kWindowsNativeBlocklist) {
+        # Letters, digits, "_", "+" and "-" (.c++, .code-workspace); a separator would address a deeper registry key.
+        if ($ext -notmatch '^\.[a-z0-9_+-]+$' -or $ext -in $kWindowsNativeBlocklist) {
             throw ((Get-Message 'Forbidden file extension: {0}') -f $ext)
         }
     }

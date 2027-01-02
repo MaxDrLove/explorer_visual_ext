@@ -32,6 +32,12 @@ jobs:
         shell: pwsh
         run: .\scripts\build.ps1
 
+      # The registration script checks the handler list against its own rules before it touches the registry; -WhatIf
+      # runs that check and nothing else.
+      - name: Registration check
+        shell: pwsh
+        run: .\scripts\register.ps1 -WhatIf
+
       - name: Binary report
         shell: pwsh
         run: |
